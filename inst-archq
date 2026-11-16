@@ -394,9 +394,10 @@ case $server in
             *P) MPD=pcmnet ;;
             *X) MPD=dsdnet ;;
             *F) MPD=flcnet ;;
-            *Q) MPD=qbznet ;;
+            *Q) MPD=qbznet
                 wget -P /root https://archive.archlinux.org/packages/y/yajl/yajl-2.1.0-5-x86_64.pkg.tar.zst
                 pacman -U --noconfirm /root/yajl-2.1.0-5-x86_64.pkg.tar.zst
+                ;;
             *R) MPD=radio ;;
             *S) MPD=stream ;;
             *M) MPD=ffmpeg ;;
