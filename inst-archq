@@ -96,7 +96,7 @@ server=$(dialog --stdout --title "ArchQ" \
         HQPE5 "HQPlayer Embedded 5" \
         HQPE4 "HQPlayer Embedded 4" \
         Player "Pcmrecv|Airplay|Squeezelite|Roonbridge|HQP NAA" ) || exit 1; clear
-#        RompR "MPD & RompR web-based client" \
+    #   RompR "MPD & RompR web-based client" \
 
 case $server in
     LMS)
@@ -225,7 +225,7 @@ pacstrap /mnt base linux linux-firmware grub efibootmgr mkinitcpio os-prober gpt
         which glibc cifs-utils icu parted scrub mc usbutils tmux rsync nfs-utils \
         fmt libcdio libupnp liburing cdparanoia libcdio-paranoia libcddb faad2 libmad \
         confuse libplist libsodium libuv libwebsockets mxml protobuf protobuf-c python-mpd2 \
-        nginx php-sqlite php-gd php-fpm php-intl imagemagick libwmf libjxl libconfig \
+        nginx libwmf libjxl libconfig \
         openmpi fftw boost openpmix hwloc taglib lua \
         perl-webservice-musicbrainz perl-musicbrainz-discid perl-net-ssleay perl-io-socket-ssl perl-uri perl-mojolicious \
         alsa-lib ffmpeg mympd ncmpcpp mpc rc-local \
