@@ -201,12 +201,6 @@ EOF
         elif [[ $server =~ o. ]]; then
             if ! pacman -Q rompr >/dev/null 2>&1; then
                 wget -P /tmp https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rompr-2.29-1-any.pkg.tar.zst
-                wget -P /tmp https://archive.archlinux.org/packages/n/nginx/nginx-1.22.1-2-x86_64.pkg.tar.zst
-                wget -P /tmp https://archive.archlinux.org/packages/p/php/php-8.2.5-1-x86_64.pkg.tar.zst
-                wget -P /tmp https://archive.archlinux.org/packages/p/php-sqlite/php-sqlite-8.2.5-1-x86_64.pkg.tar.zst
-                wget -P /tmp https://archive.archlinux.org/packages/p/php-gd/php-gd-8.2.5-1-x86_64.pkg.tar.zst
-                wget -P /tmp https://archive.archlinux.org/packages/p/php-fpm/php-fpm-8.2.5-1-x86_64.pkg.tar.zst
-                wget -P /tmp https://archive.archlinux.org/packages/i/imagemagick/imagemagick-7.1.1.8-1-x86_64.pkg.tar.zst
                 wget -P /tmp https://archive.archlinux.org/packages/p/python-websockets/python-websockets-17.2-1-x86_64.pkg.tar.zst
                 pacman -U --noconfirm /tmp/*.pkg.tar.zst
                 ### Setup RompR
@@ -237,8 +231,6 @@ EOF
             fi
             servs=${servs/nginx/}; servs=${servs/php-fpm/}; servs=${servs/avahi-daemon/};
             systemctl enable --now nginx php-fpm avahi-daemon
-        elif [[ $player == "P" ]] && pacman -Q mympd >/dev/null 2>&1; then
-            systemctl enable --now mympd
             servs=${servs/mympd/}
         fi
 # cpu isolation
