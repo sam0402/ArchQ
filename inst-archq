@@ -108,7 +108,7 @@ case $server in
             myMPD)  pfx="y"; player=P ;;
             RompR)  pfx="o"; player=P ;;
         esac
-    if [[ $server == MPD-Net ]]; then
+    if [[ $server =~ MPD ]] || [[ $server == RompR ]]; then
             choice=$(dialog --stdout --title "ArchQ" \
             --radiolist "Select MPD version" 7 0 0 \
             mP "PCM: WAV, AIFF only; HiSQ" off \
