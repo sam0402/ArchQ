@@ -1,0 +1,773 @@
+#!/bin/bash
+# WARNING: this script will destroy data on the selected disk.
+# This script can be run by executing the following:
+#   curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/inst-archq | bash
+set -uo pipefail
+trap 's=$?; echo "$0: Error on line "$LINENO": $BASH_COMMAND"; exit $s' ERR
+
+ker=Q352WU; kver='6.18.7-6'
+mpdver=0.23.18-4
+mympdver=20.0.0-1
+lmsver=9.1-2
+sqver=61
+
+c_blue_b=$'\e[1;38;5;27m'
+c_green_b=$'\e[1;38;5;46m'
+c_red_b=$'\e[1;38;5;196m'
+c_red=$'\e[1;33m'
+c_white=$'\e[m'
+c_white_b=$'\e[1;37m'
+c_gray=$'\e[0;37m'
+
+echo root:archq | chpasswd
+pacman -Sy --noconfirm archlinux-keyring pacman-contrib dialog scrub
+desk=$(dialog --stdout --title "ArchQ" --menu "Install" 7 0 0 M "Music Server|Player without GUI" D "Desktop with LMS|MPD Server") || exit 1; clear
+[ $desk = D ] && { curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/inst-desktop | bash; exit; }
+### Get infomation from user ###
+password(){
+    password=$(dialog --stdout --title "ArchQ" --inputbox "Enter admin password" 0 0) || exit 1; clear
+    if [[ -z "$password" ]];then
+        dialog --stdout --title "ArchQ" --pause "\n Passwd cannot be empty.\n\n Setting password again." 12 0 3 || exit 1; clear
+        password
+    fi
+    password2=$(dialog --stdout --title "ArchQ" --inputbox "Enter password again" 0 0) || exit 1; clear
+    if [[ "$password" != "$password2" ]]; then
+        dialog --stdout --title "ArchQ" --pause "\n Passwords did not match.\n\nPlease set the password again." 12 0 3 || exit 1; clear
+        password
+    fi
+}
+
+hostname=ArchQ
+# hostname=$(dialog --stdout --title "ArchQ" --inputbox "Enter hostname" 0 0) || exit 1; clear
+# if [ -z "$hostname" ];then
+#     dialog --stdout --title "ArchQ" --pause "\n Hostname cannot be empty.\n\n Default will be 'ArchQ'." 12 0 3 || exit 1; clear
+#     hostname=$(dialog --stdout --title "ArchQ" --inputbox "Enter hostname again" 0 0) || exit 1; clear
+# fi
+
+user=$(dialog --stdout --title "ArchQ" --inputbox "Enter the admin username" 0 0) || exit 1; clear
+if [ -z "$user" ];then
+    dialog --stdout --title "ArchQ" --pause "\n Username cannot be empty.\n\n Default will be 'archq'." 12 0 3 || exit 1; clear
+    user=archq
+    user=$(dialog --stdout --title "ArchQ" --inputbox "Please re-enter the admin username." 0 0) || exit 1; clear
+fi
+password
+lang=$(dialog --stdout --title "ArchQ" --menu "Select language" 7 0 0 E "English" J "Japanese" T "Chinese TW") || exit 1; clear
+devicelist=$(lsblk -dplnx size -o name,size | grep -Ev "boot|rpmb|loop" | tac)
+device=$(dialog --stdout --title "ArchQ" --menu "Select installation disk" 0 0 0 ${devicelist}) || exit 1; clear
+fmt=$(dialog --stdout --title "ArchQ" --menu "Format device ${device}" 7 0 0 E Entire P "Partition / Retain Music" U "USB Storage") || exit 1; clear
+if [ $fmt = P ]; then
+    partlst='dialog --stdout --title "Device $device" --menu "Select partition" 7 0 0 '
+    while read line; do
+        partname=$(echo $line | awk '{print $1}')
+        partlable=$(echo $line | awk '{print substr($0,index($0,$2))}')
+        partlst+=$partname' '\"$partlable\"' '
+    done <<< $(lsblk -pln -o name,size,partlabel,fstype $device | sed -e '1d')
+    part_root=$(eval $partlst) || exit 1; clear
+    part_boot=$(lsblk -pln -o name,parttypename | grep EFI | grep $device | awk 'NR==1 {print $1}')
+fi
+zerofill=0
+# zerofill=$(dialog --stdout --title "ArchQ" --inputbox "Wipe disk times" 0 30 0) || exit 1; clear
+# f2fs=$(dialog --stdout --title "ArchQ" --menu "Format ${device} file system" 8 0 0 F "F2FS (SSD,Flash)" X "XFS (HDD)") || exit 1; clear
+echo ${device} | grep -q 'nvme' && f2fs=F || f2fs=X
+# ethers=$(ip -o link show | awk '{print $2,$9}' | grep '^en' | sed 's/://')
+# ifport=$(dialog --stdout --title "ArchQ" --menu "Select net device" 7 0 0 ${ethers}) || exit 1; clear
+ifport=$(ip -o link show | awk '{print $2,$9}' | grep -m1 '^en.*UP' | sed 's/:.*//')
+ip=$(dialog --stdout --title "ArchQ" --menu "${ifport} IP setting" 7 0 0 D "DHCP" S "Static IP") || exit 1; clear
+if [ $ip = S ]; then
+ifmask=24; ifdns=8.8.8.8
+ifconfig=$(dialog --stdout --title "ArchQ" --ok-label "Ok" --form "Enter $ifport IP setting" 10 35 0 \
+            "Address" 1 1   "192.168.1."    1 10 15 0 \
+            "Netmask" 2 1   "$ifmask"       2 10 15 0 \
+            "Gateway" 3 1   "192.168.1.254" 3 10 15 0 \
+            "DNS"     4 1   "$ifdns"        4 10 15 0) || exit 1; clear
+ifaddr=$(echo $ifconfig | cut -d' ' -f1)
+ifmask=$(echo $ifconfig | cut -d' ' -f2)
+ifgw=$(echo $ifconfig | cut -d' ' -f3)
+ifdns=$(echo $ifconfig | cut -d' ' -f4)
+fi
+
+player=N
+server=$(dialog --stdout --title "ArchQ" \
+        --menu "Please select a music server or player" 7 0 0 \
+        LMS "Lyrion Music Server" \
+        MPD-Net "& iOS|text-based client(rmpc|ncmpcpp)" \
+        myMPD "& myMPD web-based client" \
+        RompR "MPD & RompR web-based client" \
+        Roon "Roon Server" \
+        HQPE5 "HQPlayer Embedded 5" \
+        HQPE4 "HQPlayer Embedded 4" \
+        Player "Pcmrecv|Airplay|Squeezelite|Roonbridge|HQP NAA" ) || exit 1; clear
+
+case $server in
+    LMS)
+        player=$(dialog --stdout --title "ArchQ" --menu "Squeezelite Enable" 7 0 0 S Enable N Disable) || exit 1
+        ;;
+
+    MPD-Net|myMPD|RompR)
+        case "$server" in
+            MPD-Net) pfx="m" ;;
+            myMPD)   pfx="y" ;;
+            RompR)   pfx="o" ;;
+        esac
+
+        choice=$(dialog --stdout --title "ArchQ" \
+            --radiolist "Select MPD version" 7 0 0 \
+            ${pfx}P "PCM: WAV, AIFF only; HiSQ" off \
+            ${pfx}F "+Flac; Radio: FLAC, MP3" on \
+            ${pfx}X "+DSD; Radio: FLAC" off \
+            ${pfx}Q "Qobuz: PCM, FLAC only; Radio: FLAC" off \
+            ${pfx}R "Radio: +AAC OPUS; Output: +Slim" off \
+            ${pfx}S "Stream: Radio: FLAC AAC; Output: +Slim, Http" off \
+            ${pfx}M "MPEG: All +AAC, ALAC; Output: +Slim, Http" off \
+            ) || exit 1
+
+        server="$choice"
+        player=P
+        ;;
+    Player)
+        player=$(dialog --stdout --title "ArchQ" \
+                --checklist "Select a music player" 7 0 0 \
+                P Pcmrecv on \
+                S Squeezelite off \
+                A Airplay off \
+                R Roonbridge off \
+                H "HQplayer NAA" off ) || exit 1
+        ;;
+esac
+clear
+
+### select sound card
+scard="hw:0,0"
+
+### Set up logging ###
+exec 1> >(tee "stdout.log")
+exec 2> >(tee "stderr.log")
+
+timedatectl set-ntp true
+
+mkboot(){
+    # Wipe boot
+    for ((i=1; i <= $zerofill; i++))
+    do
+        echo -e "${c_blue_b}Boot parition fills with zero -> $i${c_white_b}"
+        scrub -Sp fillzero $part_boot
+    done
+    wipefs "${part_boot}"
+    mkfs.vfat -F32 "${part_boot}"
+}
+
+# Foramt and install in one partition
+old_efi=''
+if [ $fmt = P ]; then
+    # Rebuild partition if EFI < 200MB
+    if [ $(lsblk $part_boot -pln -o size | tr -d [:alpha:]) -lt 200 ]; then
+        boot_start=$(parted $device 'unit s' print | grep "^ ${part_root: -1}" | tail -1 | awk -F '[[:space:]]*' '{ print $3 }')
+        boot_end=$(expr ${boot_start::-1} + 524287)s
+        root_start=$(expr ${boot_start::-1} + 524288)s
+        parted --script "${device}" -- \
+            rm "${part_root:0-1}" \
+            mkpart EFI fat32 $boot_start $boot_end \
+            set "${part_root:0-1}" boot on \
+            mkpart ArchQ ext4 $root_start 100%
+        old_efi=$part_boot
+        part_boot=$part_root
+        part_root=$(ls ${device}* | grep -E "^${device}p?$((${part_root:0-1} + 1))$")
+        # Format boot partition (EFI/ESP)
+        mkboot
+    fi
+else
+    # Install in entire disk
+    [ $server = LMS ] && root_size=4096 || root_size=3450
+    root_end=$(( $root_size + 257 + 1 ))MiB
+    parted --script "${device}" -- mklabel gpt \
+        mkpart EFI fat32 1MiB 257MiB \
+        set 1 boot on \
+        mkpart ArchQ ext4 257MiB ${root_end} \
+        mkpart Data ext4 ${root_end} 100%
+
+    # Simple globbing was not enough as on one device I needed to match /dev/mmcblk0p1
+    # but not /dev/mmcblk0boot1 while being able to match /dev/sda1 on other devices.
+    part_boot="$(ls ${device}* | grep -E "^${device}p?1$")"
+    part_root="$(ls ${device}* | grep -E "^${device}p?2$")"
+    # Format boot partition (EFI/ESP)
+    mkboot
+fi
+
+# Wipe & format root partition
+for ((i=1; i <= $zerofill; i++))
+do
+    echo -e "${c_blue_b}The root partition is filled with zeros. -> $i${c_white_b}"
+    scrub -Sp fillzero $part_root
+done
+[ $f2fs = F ] && mkfs.f2fs -fl ArchQ "${part_root}" || mkfs.xfs -fL ArchQ "${part_root}"
+# Wipe & format data partition
+part_data="$(ls ${device}* | grep -E "^${device}p?3$")"
+wipefs "${part_data}"
+mkfs.xfs -fL Data "${part_data}"
+
+## Mount root & boot partition
+mount "${part_root}" /mnt
+mkdir -p /mnt/boot
+mount "${part_boot}" /mnt/boot
+
+## Roon server data partition
+if [ $server = Roon ]; then
+    # parted --script "${device}" -- \
+    #     mkpart Data ext4 ${root_end} 100%
+    [ ! -d /mnt/var/roon ] && mkdir -p /mnt/var/roon
+    mount "${part_data}" /mnt/var/roon
+fi
+
+cpu=intel; grep -q AMD /proc/cpuinfo && cpu=amd
+[ -f /mnt/boot/${cpu}-ucode.img ] || pacstrap /mnt ${cpu}-ucode
+
+echo -e "\n${c_blue_b}Install Arch Linux package ...${c_gray}\n"
+pacstrap /mnt base linux linux-firmware grub efibootmgr mkinitcpio os-prober gptfdisk f2fs-tools xfsprogs openssh dhclient \
+        vim nano wget avahi sudo dialog cpupower lm_sensors ntp hdparm htop iwd nocache libevl \
+        which glibc cifs-utils icu parted scrub mc usbutils tmux rsync nfs-utils \
+        fmt libcdio libupnp liburing cdparanoia libcdio-paranoia libcddb faad2 libmad \
+        confuse libplist libsodium libuv libwebsockets mxml protobuf protobuf-c python-mpd2 \
+        libwmf libjxl libconfig \
+        openmpi fftw boost openpmix hwloc taglib lua \
+        perl-webservice-musicbrainz perl-musicbrainz-discid perl-net-ssleay perl-io-socket-ssl perl-uri perl-mojolicious \
+        alsa-lib ffmpeg mympd ncmpcpp mpc rc-local \
+        atomicparsley glyr imagemagick libao libdiscid libxslt opusfile schedtool srt vorbis-tools \
+        python-chardet python-idna python-lxml python-requests python-urllib3
+# mpd: fmt libcdio libupnp liburing cdparanoia libcdio-paranoia libcddb libmad \
+# confuse libev libplist libsodium libuv libwebsockets mxml protobuf protobuf-c python-mpd2 \        
+# shairport-sync: libplist libsodium libsndfile
+# abcde: atomicparsley imagemagick glyr libao opusfile vorbis-tools libdiscid libxslt libdiscid \
+# LMS: python-chardet python-idna python-lxml python-requests python-urllib3 \
+# mpd-plugin: perl-webservice-musicbrainz perl-musicbrainz-discid perl-net-ssleay perl-io-socket-ssl perl-uri perl-mojolicious
+
+genfstab -Up /mnt | sed '/^$/d' >>/mnt/etc/fstab
+sed -i 's/barrier,//g;s/relatime,lazytime/noatime/g;s/nodiscard,//g' /mnt/etc/fstab
+cat >>/mnt/etc/fstab <<EOF
+none /tmp tmpfs nodev,nosuid,mode=1777 0 0
+none /var/log tmpfs nodev,nosuid,noexec,size=10M 0 0
+none /var/tmp tmpfs nodev,nosuid,noexec,size=20M 0 0
+EOF
+
+echo "${hostname}" > /mnt/etc/hostname
+echo -e "nameserver 8.8.8.8\nnameserver 1.1.1.1" >> /mnt/etc/resolv.conf
+arch-chroot /mnt useradd -mU "$user"
+sed -i '0,/# %wheel/s/# %wheel/%wheel/' /mnt/etc/sudoers
+arch-chroot /mnt usermod -aG wheel $user
+echo "$user $hostname =NOPASSWD: /usr/bin/systemctl poweroff,/usr/bin/systemctl halt,/usr/bin/systemctl reboot,/usr/bin/qboot,/usr/bin/mboot,/usr/bin/sw,/usr/bin/config" >>/mnt/etc/sudoers
+
+### Set locale language
+echo -e "en_US.UTF-8 UTF-8\nja_JP.UTF-8 UTF-8\nzh_TW.UTF-8 UTF-8" >/mnt/etc/locale.gen
+arch-chroot /mnt locale-gen
+echo "LANG=en_US.UTF-8" > /mnt/etc/locale.conf
+[ $lang = J ] && echo "LANG=ja_JP.UTF-8" > /mnt/etc/locale.conf
+[ $lang = T ] && echo "LANG=zh_TW.UTF-8" > /mnt/etc/locale.conf
+arch-chroot /mnt ln -sf /usr/share/zoneinfo/Asia/Taipei /etc/localtime
+[ $lang = J ] && arch-chroot /mnt ln -sf /usr/share/zoneinfo/Asia/Tokyo /etc/localtime
+
+# echo "$user:$password" | chpasswd --root /mnt
+arch-chroot /mnt sh -c "echo $user:$password | chpasswd"
+# echo "root:$password" | chpasswd --root /mnt
+arch-chroot /mnt sh -c "echo root:$password | chpasswd"
+
+### Ethernet IP
+echo ......................
+echo "[Match]" >/mnt/etc/systemd/network/10-${ifport}.network
+echo -e "Name=${ifport}\n" >>/mnt/etc/systemd/network/10-${ifport}.network
+echo "[Network]" >>/mnt/etc/systemd/network/10-${ifport}.network
+if [ $ip = D ]; then
+    echo Install DHCP Client...
+    echo "DHCP=ipv4" >>/mnt/etc/systemd/network/10-${ifport}.network
+    arch-chroot /mnt systemctl enable avahi-daemon
+else
+    echo "Address=$ifaddr/$ifmask" >>/mnt/etc/systemd/network/10-${ifport}.network
+    echo "Gateway=$ifgw" >>/mnt/etc/systemd/network/10-${ifport}.network
+    echo "DNS=$ifgw $ifdns" >>/mnt/etc/systemd/network/10-${ifport}.network
+fi
+arch-chroot /mnt systemctl enable systemd-networkd
+
+## Add Ethernet dectect to rc.local
+sed -i '$d' /mnt/etc/rc.local
+cat >>/mnt/etc/rc.local <<EOF
+set +e
+
+#touch /root/\$(uname -r)
+# ethernet auto detect
+while read ether; do
+    npath='/etc/systemd/network/'
+    #touch \${npath}\${ether}_\$(uname -r | cut -d- -f3)
+    if [ ! -f "\$npath""10-\${ether}.network" ]; then
+        cd \$npath
+        source=\$(ls 10-en*.network | head -n 1)
+        cp \$source 10-\${ether}.network
+        sed -i 's/Name=.*/Name='"\$ether"'/' 10-\${ether}.network
+        systemctl restart systemd-networkd
+        cd -
+    fi
+done <<< \$(ip -o link show | awk '{print \$2,\$9}' | grep '^en' | cut -d':' -f1)
+
+sleep 1
+systemctl stop systemd-journald-dev-log.socket systemd-journald.socket systemd-journald
+# systemctl stop systemd-udevd-kernel.socket systemd-udevd-control.socket
+# Play CD on MPD don't uncomment
+# systemctl stop systemd-udevd
+# systemctl stop systemd-networkd
+
+#** Reorganizer for XFS
+# xfs_fsr /mnt/music
+
+# Qrip stop all service
+[[ "\$(uname -r | cut -d- -f3)" = "Qrip" ]] && srvmode-cfg.sh stopsrv
+
+# Mode active
+if [ -f /etc/srvmode.conf ]; then
+    active=\$(head -n 1 /etc/srvmode.conf | awk -F= '{print \$2}')
+    if [ -n "\$active" ]; then
+        service=\$(grep "^\${active}:" /etc/srvmode.conf | awk -F: '{print \$2}' | \\
+            sed -e 's/"hqplayer naa"/naa/gI; s/hqplayerd/hqe/gI; s/owntone/mtroom/gI; s/"//g' | tr '[:upper:]' '[:lower:]')
+        for i in \$service; do
+            sw \$i >/dev/null 2>&1
+            sleep 0.2
+        done
+    fi
+fi
+
+exit 0
+EOF
+
+arch-chroot /mnt sh -c 'yes | pacman -Scc'
+rm -rf /mnt/etc/pacman.d/gnupg
+arch-chroot /mnt pacman-key --init
+arch-chroot /mnt pacman-key --populate archlinux
+sed -i '84,85 s/^/#/' /mnt/etc/pacman.conf
+arch-chroot /mnt pacman -Sy
+
+sed -i 's/^#\?GRUB_DISABLE_OS_PROBER/GRUB_DISABLE_OS_PROBER/;s/^#\?GRUB_DISABLE_SUBMENU=.*$/GRUB_DISABLE_SUBMENU=y/' /mnt/etc/default/grub
+sed -i 's/loglevel=3/loglevel=0 nohz=off idle=poll rcu_nocb_poll rcu.blimit=0 relax_domain_level=0 skew_tick=0 nosmt noirqdebug no_timer_check clocksource=tsc tsc=reliable tsc=noirqtime tsc=nowatchdog hpet=disable iomem=relaxed ipv6.disable=1 vsyscall=none/' \
+/mnt/etc/default/grub
+arch-chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot --removable --bootloader-id=$hostname
+
+echo $device | grep -q nvme && sed -i 's/MODULES=()/MODULES=(nvme)/' /mnt/etc/mkinitcpio.conf
+[ $f2fs = X ] && sed -i 's/MODULES=()/MODULES=(xfs)/' /mnt/etc/mkinitcpio.conf
+
+### Kernel
+[ $cpu = amd ] && { ker=A220; kver='6.18.7-8'; }
+echo -e "\n${c_blue_b}Install ArchQ Kernel ...${c_gray}\n"
+arch-chroot /mnt mkinitcpio -p linux
+arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/kernel/linux-${ker}-${kver}-x86_64.pkg.tar.zst
+arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/tinyalsa-evl-2.1-1-x86_64.pkg.tar.zst
+arch-chroot /mnt pacman -U --noconfirm /root/linux-${ker}-${kver}-x86_64.pkg.tar.zst /root/tinyalsa-evl-2.1-1-x86_64.pkg.tar.zst
+arch-chroot /mnt grub-mkconfig -o /boot/grub/grub.cfg
+isocpu=''
+cpus=$(getconf _NPROCESSORS_CONF)
+[ "$(cat /sys/devices/system/cpu/smt/active)" = 1 ] && cpus=$((cpus/2))
+iso_1st=$((cpus-1)); iso_2nd=$((cpus/2))
+#cpus=$(getconf _NPROCESSORS_ONLN)
+[ $cpus -ge 4 ] && [[ $server = LMS || $player =~ S ]] && isocpu="isolcpus=$iso_1st rcu_nocbs=$iso_1st "
+[ $cpus -ge 6 ] && [ $server = LMS ] && [[ $player =~ S ]] && isocpu="isolcpus=$iso_1st,$iso_2nd rcu_nocbs=$iso_1st,$iso_2nd "
+
+## server
+case $server in
+    LMS)
+        echo -e "\n${c_blue_b}Install Lyrion Music Server ...${c_gray}\n"
+        arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/lyrionmusicserver-${lmsver}-x86_64.pkg.tar.xz
+        arch-chroot /mnt pacman -U --noconfirm /root/lyrionmusicserver-${lmsver}-x86_64.pkg.tar.xz
+        curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/lyrionmusicserver.service >/mnt/usr/lib/systemd/system/lyrionmusicserver.service
+        [ $cpus -ge 6 ] && [[ $player =~ S ]] && sed -i 's|)-1)|)/2)|' /mnt/usr/lib/systemd/system/lyrionmusicserver.service
+        sed -i \
+            -e '/^\[Service\]$/a Environment="MIMALLOC_ALLOW_LARGE_OS_PAGES=1"\nEnvironment="MIMALLOC_EAGER_COMMIT_DELAY=0"' \
+            -e 's|^ExecStart=/usr/bin/pagecache-management\.sh |ExecStart=|' \
+            -e 's|^ExecStart=|ExecStart=/usr/bin/env LD_PRELOAD=/usr/lib/libmimalloc.so.3.5 |' \
+            /mnt/usr/lib/systemd/system/lyrionmusicserver.service
+        arch-chroot /mnt systemctl enable lyrionmusicserver
+        ;;
+    Roon)
+        echo -e "\n${c_blue_b}Install Roon Server ...${c_gray}\n"
+        mkdir -p /mnt/opt/RoonServer /mnt/usr/share/licenses/roonserver
+        arch-chroot /mnt wget -O - http://download.roonlabs.com/builds/RoonServer_linuxx64.tar.bz2 | bsdtar xf - -C /mnt/opt
+        curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/roonserver.service >/mnt/usr/lib/systemd/system/roonserver.service
+        chmod 644 /mnt/usr/lib/systemd/system/roonserver.service
+        curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/roon_copyright >/mnt/usr/share/licenses/roonserver/COPYING
+        sed -i 's/exec "$HARDLINK" "$SCRIPT.dll" "$@"/exec nice -n -20 "$HARDLINK" "$SCRIPT.dll" "$@"/g' /mnt/opt/RoonServer/Appliance/RAATServer
+        arch-chroot /mnt systemctl enable roonserver
+        ;;
+    m?|y?|o?)
+        [ $cpus -ge 6 ] && isocpu="rcu_nocbs=$iso_1st "
+        case "$server" in
+            *P) MPD=pcmnet ;;
+            *X) MPD=dsdnet ;;
+            *F) MPD=flcnet ;;
+            *Q) MPD=qbznet
+                wget -P /root https://archive.archlinux.org/packages/y/yajl/yajl-2.1.0-5-x86_64.pkg.tar.zst
+                pacman -U --noconfirm /root/yajl-2.1.0-5-x86_64.pkg.tar.zst
+                ;;
+            *R) MPD=radio ;;
+            *S) MPD=stream ;;
+            *M) MPD=ffmpeg ;;
+        esac
+        echo -e "\n${c_blue_b}Install MPD-${MPD}...${c_gray}\n"
+        # pacstrap /mnt fmt libcdio libupnp liburing cdparanoia libcdio-paranoia libcddb libmms libid3tag ncmpcpp mpc python-mpd2 lua
+        if ! [[ $MPD == ul || $MPD == light ]]; then
+            pacstrap /mnt upmpdcli
+            arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/libnpupnp-6.3.0-1-x86_64.pkg.tar.zst
+            arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/upmpdcli-1.10.0-1-x86_64.pkg.tar.zst
+            arch-chroot /mnt pacman -U --noconfirm /root/libnpupnp-6.3.0-1-x86_64.pkg.tar.zst /root/upmpdcli-1.10.0-1-x86_64.pkg.tar.zst
+        fi
+        arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/mpd-${MPD}-${mpdver}-x86_64.pkg.tar.zst
+        arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/mpd_cdrom-1.0.0-1-any.pkg.tar.zst
+        arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/mpd-plugin-0.3.5-1-x86_64.pkg.tar.zst
+        arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/vmtouch-1.3.1-1-any.pkg.tar.zst
+        arch-chroot /mnt wget -qP /root https://archive.archlinux.org/packages/s/socat/socat-1.7.4.4-1-x86_64.pkg.tar.zst
+        arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/owntone-mini-1.6-1-x86_64.pkg.tar.zst
+        arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rmpc-0.11.0-2-x86_64.pkg.tar.zst
+        arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/flac-1.4.3-1-x86_64.pkg.tar.zst
+        # arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/libsndfile-1.2.0-3-x86_64.pkg.tar.zst
+        arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/ffmpeg-2\:5.1.2-12-x86_64.pkg.tar.zst
+        arch-chroot /mnt pacman -U --noconfirm /root/mpd-${MPD}-${mpdver}-x86_64.pkg.tar.zst /root/mpd_cdrom-1.0.0-1-any.pkg.tar.zst /root/mpd-plugin-0.3.5-1-x86_64.pkg.tar.zst /root/flac-1.4.3-1-x86_64.pkg.tar.zst
+        arch-chroot /mnt pacman -U --noconfirm /root/rmpc-0.11.0-2-x86_64.pkg.tar.zst 
+        if [[ $MPD == flcnet ]]; then
+            arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/flac-1.4.3-2-x86_64.pkg.tar.zst
+            arch-chroot /mnt pacman -U --noconfirm /root/flac-1.4.3-2-x86_64.pkg.tar.zst
+        fi
+        sed -i \
+            -e 's/^User=.*/User=root/' \
+            -e '/^\[Service\]$/a Environment="MIMALLOC_ALLOW_LARGE_OS_PAGES=1"\nEnvironment="MIMALLOC_EAGER_COMMIT_DELAY=0"' \
+            -e 's|^ExecStart=|ExecStart=/usr/bin/env LD_PRELOAD=/usr/lib/libmimalloc.so.3.5 |' \
+            /mnt/usr/lib/systemd/system/mpd.service
+        # dependencies for owntone
+        # pacstrap /mnt confuse libev libplist libsodium libuv libwebsockets mxml protobuf protobuf-c
+        arch-chroot /mnt pacman -U --noconfirm /root/vmtouch-1.3.1-1-any.pkg.tar.zst /root/socat-1.7.4.4-1-x86_64.pkg.tar.zst /root/owntone-mini-1.6-1-x86_64.pkg.tar.zst /root/ffmpeg-2\:5.1.2-12-x86_64.pkg.tar.zst
+        arch-chroot /mnt systemctl enable mpd mpd-plugin
+        sed -i '/ExecStart=/i ExecStartPre=systemctl start avahi-daemon' /mnt/usr/lib/systemd/system/owntone.service
+        # sed -i 's/daemon.socket/daemon.service/;s/pulseaudio/mpd/;/ExecStart=/i ExecStartPre=systemctl start avahi-daemon' /mnt/etc/systemd/system/owntone\@.service
+        curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/mpd-proxy\@.service >/mnt/etc/systemd/system/mpd-proxy\@.service
+        ### Install myMPD
+        if [[ $server =~ y. ]]; then
+            echo -e "\n${c_blue_b}Install myMPD ...${c_gray}\n"
+            arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/mympd-${mympdver}-x86_64.pkg.tar.zst
+            arch-chroot /mnt wget -qP /root https://archive.archlinux.org/packages/l/libnewt/libnewt-0.52.24-2-x86_64.pkg.tar.zst
+            arch-chroot /mnt pacman -U --noconfirm /root/mympd-${mympdver}-x86_64.pkg.tar.zst /root/libnewt-0.52.24-2-x86_64.pkg.tar.zst
+            mkdir -p /mnt/var/lib/private/mympd/config/
+            echo 'Unknown' >/mnt/var/lib/private/mympd/config/album_group_tag
+            arch-chroot /mnt systemctl enable mpd mympd
+        fi
+        ### Install RompR
+        if [[ $server =~ o. ]]; then
+            echo -e "\n${c_blue_b}Install RompR ...${c_gray}\n"
+            pacstrap /mnt nginx php-sqlite php-gd php-fpm php-intl imagemagick
+            arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rompr-2.29-1-any.pkg.tar.zst
+            arch-chroot /mnt wget -P /root https://archive.archlinux.org/packages/p/python-websockets/python-websockets-17.2-1-x86_64.pkg.tar.zst
+            arch-chroot /mnt pacman -U --noconfirm /root/rompr-2.29-1-any.pkg.tar.zst /root/python-websockets-17.2-1-x86_64.pkg.tar.zst
+            mkdir -p /mnt/etc/nginx/sites-available /mnt/etc/nginx/sites-enabled
+            curl -fsSL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rompr_nginx >/mnt/etc/nginx/sites-available/rompr
+            curl -fsSL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/cantata_nginx >/mnt/etc/nginx/sites-available/cantata
+            sed -i 's/hostname/'"${hostname,,}"'/' /mnt/etc/nginx/sites-available/rompr
+            sed -i 's/hostname/'"${hostname,,}"'/' /mnt/etc/nginx/sites-available/cantata
+            arch-chroot /mnt ln -s /etc/nginx/sites-available/rompr /etc/nginx/sites-enabled/rompr
+            arch-chroot /mnt ln -s /etc/nginx/sites-available/cantata /etc/nginx/sites-enabled/cantata
+            sed -i \
+                -e '$i include /etc/nginx/sites-enabled/*;' \
+                -e '35,79s/^[[:space:]]*[^#]/#&/' \
+                /mnt/etc/nginx/nginx.conf
+            sed -i \
+                -e 's/max_execution_time =.*/max_execution_time = 1800/' \
+                -e 's/post_max_size =.*/post_max_size = 256M/' \
+                -e 's/upload_max_filesize =.*/upload_max_filesize = 10M/' \
+                -e 's/max_file_uploads =.*/max_file_uploads = 200/' \
+                -e 's/;extension=pdo_sqlite/extension=pdo_sqlite/' \
+                -e 's/;extension=gd/extension=gd/' \
+                -e 's/;extension=intl/extension=intl/' \
+                /mnt/etc/php/php.ini
+            sed -i '/ExecStart=/i ExecStartPre=mkdir -p \/var\/log\/nginx' /mnt/usr/lib/systemd/system/nginx.service
+            arch-chroot /mnt chmod 644 /etc/nginx/sites-enabled/rompr
+            arch-chroot /mnt chown -R http:http /var/lib/rompr
+            arch-chroot /mnt systemctl enable nginx php-fpm avahi-daemon
+        fi
+### setup mpd
+        [[ -n "$scard" ]] && sed -i 's/^#\?.* \?\tdevice.*"/\tdevice '"\"$scard\""'/' /mnt/etc/mpd.conf
+        sed -i 's/album,title/album,albumartist,title/' /mnt/etc/mpd.conf
+        sed -i 's/^include_optional/#include_optional/g' /mnt/etc/mpd.conf
+#### add priority for MPD
+        sed -i '$d' /mnt/etc/rc.local
+        cat >>/mnt/etc/rc.local <<EOF
+if systemctl is-active mpd >/dev/null; then
+    mpc enable ArchQ >/dev/null 2>&1
+    chrt -fp 35 \$(pgrep mpd)
+    chrt -fp 45 \$(pgrep ksoftirqd/\$(ps -eLo comm,cpuid | grep "output:" | awk '{print \$2}'))
+EOF
+        if [ $cpus -ge 6 ]; then
+        cat >>/mnt/etc/rc.local <<EOF
+    sleep 5
+    while read PID; do 
+        taskset -cp 0-\$((\$(getconf _NPROCESSORS_ONLN)-2)) \$PID
+    done <<< \$(ps -eLo tid,comm,psr | grep -vE 'l-output|v-audio' | grep "\$((\$(getconf _NPROCESSORS_ONLN)-1))\$" | awk '{print \$1}')
+EOF
+        sed -i '/dop/i\\tcpu_affinity\t"'"$iso_1st"'"' /mnt/etc/mpd.conf
+        fi
+        cat >>/mnt/etc/rc.local <<EOF
+fi
+
+exit 0
+EOF
+### Start mpd.. etc. service
+        arch-chroot /mnt systemctl disable mpd.socket
+        arch-chroot /mnt usermod -aG optical mpd
+        ;;
+    HQPE4|HQPE5)
+        echo -e "\n${c_blue_b}Install HQPlayer Embedded${server:4:1}...${c_gray}\n"
+        curl https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/hqplayerd-lib.tar.gz | tar zxf - -C /tmp
+        curl -O --output-dir /tmp/hqplayerd-lib/ https://archive.archlinux.org/packages/g/gtk3/gtk3-1%3A3.24.37-1-x86_64.pkg.tar.zst
+        pacman -U --noconfirm -r /mnt /tmp/hqplayerd-lib/*.pkg.tar.zst
+        hqe_deb=$(curl -sL https://www.signalyst.eu/bins/hqplayerd/jammy/ | grep "hqplayerd_${server:4:1}" | grep _amd64.deb | tail -n1 | awk -F'"' '{print $2}')
+        curl -L "https://www.signalyst.eu/bins/hqplayerd/jammy/$hqe_deb" | bsdtar xf - -C /tmp
+        mkdir -p /tmp/hqpd
+        bsdtar xf /tmp/data.tar.zst -C /tmp/hqpd
+        rm -rf /tmp/hqpd/lib
+        cp -af /tmp/hqpd/* /mnt/.
+        arch-chroot /mnt install -Dm644 "/usr/share/doc/hqplayerd/copyright" "/usr/share/licenses/hqplayer/COPYING"
+        arch-chroot /mnt rm "/usr/share/doc/hqplayerd/copyright"
+        arch-chroot /mnt mkdir -p /var/lib/hqplayer/home /etc/pki/tls/certs
+        curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/hqplayerd.service >/mnt/usr/lib/systemd/system/hqplayerd.service
+
+        ## lib link
+        arch-chroot /mnt ln -s /usr/lib/libgupnp-1.2.so.1 /usr/lib/libgupnp-1.2.so.0
+        arch-chroot /mnt ln -s /usr/lib/libgupnp-av-1.0.so.3 /usr/lib/libgupnp-av-1.0.so.2
+        arch-chroot /mnt ln -s /usr/lib/libomp.so /usr/lib/libomp.so.5
+        arch-chroot /mnt ln -s /usr/lib/libFLAC.so.12 /usr/lib/libFLAC.so.8
+        arch-chroot /mnt ln -s /opt/hqplayerd/lib/libsgllnx64-2.29.02.so /usr/lib/libsgllnx64-2.29.02.so
+        arch-chroot /mnt ln -s /opt/hqplayerd/lib/libsglarm64-2.31.0.0.so /usr/lib/libsglarm64-2.31.0.0.so
+        arch-chroot /mnt ln -s /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt
+        arch-chroot /mnt systemctl enable hqplayerd
+        ;;
+esac
+
+if [[ $player =~ P ]]; then
+    echo -e "\n${c_blue_b}Install pcmRecv ...${c_gray}\n"
+    # pacstrap /mnt faad2 libmad
+    arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/pcmrecv-0.5-1-x86_64.pkg.tar.zst
+    arch-chroot /mnt pacman -U --noconfirm /root/pcmrecv-0.5-1-x86_64.pkg.tar.zst
+    # [[ -n "$scard" ]] && sed -i 's/^AUDIO_DEV="-o .*/AUDIO_DEV="-o '"$scard"'"/' /mnt/etc/pcmrecv.conf
+    # [[ $server =~ [myo]. ]] && sed -i 's/^#SERVER_IP="-s .*/SERVER_IP="-s 127.0.0.1"/' /mnt/etc/pcmrecv.conf
+    sed -i \
+        -e 's/^User=.*/User=root/' \
+        -e '/^\[Service\]$/a Environment="MIMALLOC_ALLOW_LARGE_OS_PAGES=1"\nEnvironment="MIMALLOC_EAGER_COMMIT_DELAY=0"' \
+        -e 's|^ExecStart=|ExecStart=/usr/bin/env LD_PRELOAD=/usr/lib/libmimalloc.so.3.5 |' \
+        /mnt/usr/lib/systemd/system/pcmrecv.service
+    arch-chroot /mnt systemctl enable pcmrecv
+fi
+
+if [[ $player =~ S ]]; then
+    echo -e "\n${c_blue_b}Install Squeezelite ...${c_gray}\n"
+    # pacstrap /mnt faad2 libmad
+    arch-chroot /mnt wget -qP /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/squeezelite-1.9.8.1317-${sqver}-x86_64.pkg.tar.zst
+    arch-chroot /mnt pacman -U --noconfirm /root/squeezelite-1.9.8.1317-${sqver}-x86_64.pkg.tar.zst
+    [[ -n "$scard" ]] && sed -i 's/^AUDIO_DEV="-o .*/AUDIO_DEV="-o '"$scard"'"/' /mnt/etc/squeezelite.conf
+    [[ $server =~ [myo]. ]] && sed -i 's/^#SERVER_IP="-s .*/SERVER_IP="-s 127.0.0.1"/' /mnt/etc/squeezelite.conf
+    sed -i \
+        -e 's/^User=.*/User=root/' \
+        -e '/^\[Service\]$/a Environment="MIMALLOC_ALLOW_LARGE_OS_PAGES=1"\nEnvironment="MIMALLOC_EAGER_COMMIT_DELAY=0"' \
+        -e 's|^ExecStart=|ExecStart=/usr/bin/env LD_PRELOAD=/usr/lib/libmimalloc.so.3.5 |' \
+        /mnt/usr/lib/systemd/system/squeezelite.service
+    arch-chroot /mnt systemctl enable squeezelite
+fi
+if [[ $player =~ A ]]; then
+    echo -e "\n${c_blue_b}Install Airplay ...${c_gray}\n"
+    # pacstrap /mnt libconfig
+    arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/shairport-sync-4.3.3-2-x86_64.pkg.tar.zst
+    arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/nqptp-1.2.5-1-x86_64.pkg.tar.zst
+    arch-chroot /mnt pacman -U --noconfirm /root/shairport-sync-4.3.3-2-x86_64.pkg.tar.zst /root/nqptp-1.2.5-1-x86_64.pkg.tar.zst
+    curl -fsSL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/shairport-sync.service >/mnt/usr/lib/systemd/system/shairport-sync.service
+    [[ -n "$scard" ]] && sed -i 's/^\/\?\/\?\toutput_device = ".*";/\toutput_device = '"\"$scard\""';/;s/^\/\?\/\?\toutput_format = ".*";/\toutput_format = "S32_LE";/' /mnt/etc/shairport-sync.conf
+    sed -i 's/^\/\?\/\?\tperiod_size = <.*>;/\tperiod_size = 78;/;s/^\/\?\/\?\tbuffer_size = <.*>;/\tbuffer_size = 468;/' /mnt/etc/shairport-sync.conf
+    sed -i 's/^\/\?\/\?\tresync_threshold_in_seconds = 0.050;/\tresync_threshold_in_seconds = 0.025;/' /mnt/etc/shairport-sync.conf
+
+    sed -i \
+        -e 's/Requires=/Requires=nqptp.service /' \
+        -e '/Install\n/iNice=-20\nAllowedCPUs='\"$iso_1st\"'\n' \
+        -e 's/^User=.*/User=root/' \
+        -e '/^\[Service\]$/a Environment="MIMALLOC_ALLOW_LARGE_OS_PAGES=1"\nEnvironment="MIMALLOC_EAGER_COMMIT_DELAY=0"' \
+        -e 's|^ExecStart=|ExecStart=/usr/bin/env LD_PRELOAD=/usr/lib/libmimalloc.so.3.5 |' \
+        /mnt/usr/lib/systemd/system/shairport-sync.service
+
+    arch-chroot /mnt systemctl enable shairport-sync nqptp
+fi
+if  [[ $player =~ R ]]; then
+    echo -e "\n${c_blue_b}Install Roonbridge ...${c_gray}\n"
+    arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/roonbridge-1.8.1125-2-x86_64.pkg.tar.zst
+    arch-chroot /mnt pacman -U --noconfirm /root/roonbridge-1.8.1125-2-x86_64.pkg.tar.zst
+    arch-chroot /mnt systemctl enable roonbridge
+fi
+if  [[ $player =~ H ]]; then
+    echo -e "\n${c_blue_b}Install HQPlayer NAA ...${c_gray}\n"
+    naa_deb=$(curl -sL https://www.signalyst.com/bins/naa/linux/bookworm/ | grep "networkaudiod_5" | grep _amd64.deb | tail -n1 | awk -F'"' '{print $8}')
+    curl -L "https://www.signalyst.com/bins/naa/linux/bookworm/$naa_deb" | bsdtar xf - -C /tmp
+    mkdir -p /tmp/naa
+    bsdtar Jxf /tmp/data.tar.xz -C /tmp/naa
+    cp -af /tmp/naa/* /mnt/.
+    arch-chroot /mnt mv "/lib/systemd/system/networkaudiod.service" "/usr/lib/systemd/system/networkaudio.service"
+    arch-chroot /mnt install -Dm755 "/usr/sbin/networkaudiod" "/usr/bin/networkaudiod"
+    arch-chroot /mnt install -Dm644 "/usr/share/doc/networkaudiod/copyright" "/usr/share/licenses/networkaudiod/COPYING"
+    arch-chroot /mnt systemctl enable networkaudio
+fi
+
+## isocpu
+sed -i 's/GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX="hugepages=1024 '"$isocpu"'"/' /mnt/etc/default/grub
+arch-chroot /mnt grub-mkconfig -o /boot/grub/grub.cfg
+
+### Other setting
+echo -e "\n${c_blue_b}Setting service ...${c_gray}\n"
+arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/mimalloc-3.5.3-1-x86_64.pkg.tar.zst
+arch-chroot /mnt pacman -U --noconfirm /root/mimalloc-3.5.3-1-x86_64.pkg.tar.zst
+
+cp /archq/qt5-base-5.15.9+kde+r151-1-x86_64.pkg.tar.zst /archq/kid3-common-3.9.3-2-x86_64.pkg.tar.zst /archq/double-conversion-3.2.1-1-x86_64.pkg.tar.zst /mnt/root
+## Instal alsa-lib-1.1.9
+cp /archq/alsa-utils-1.2.8-1-x86_64.pkg.tar.zst /mnt/root
+arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/alsa-lib-1.1.9-11-x86_64.pkg.tar.zst
+arch-chroot /mnt pacman -U --noconfirm --overwrite '*' /root/alsa-lib-1.1.9-11-x86_64.pkg.tar.zst
+
+arch-chroot /mnt pacman -Udd --noconfirm /root/alsa-utils-1.2.8-1-x86_64.pkg.tar.zst /root/qt5-base-5.15.9+kde+r151-1-x86_64.pkg.tar.zst /root/kid3-common-3.9.3-2-x86_64.pkg.tar.zst /root/double-conversion-3.2.1-1-x86_64.pkg.tar.zst
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/asound.conf >/mnt/etc/asound.conf
+arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/lame-3.100-4-x86_64.pkg.tar.zst
+arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/libmad-0.15.1b-12-x86_64.pkg.tar.zst
+arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/linux-firmware-realtek-20260221-1-any.pkg.tar.zst
+arch-chroot /mnt pacman -U --noconfirm --overwrite '*' /root/lame-3.100-4-x86_64.pkg.tar.zst /root/libmad-0.15.1b-12-x86_64.pkg.tar.zst /root/linux-firmware-realtek-20260221-1-any.pkg.tar.zst
+
+arch-chroot /mnt systemctl disable avahi-daemon.socket
+arch-chroot /mnt systemctl enable sshd ntpdate rc-local cpupower
+arch-chroot /mnt systemctl disable ntpd
+arch-chroot /mnt ln -s /usr/bin/vim /usr/bin/vi
+arch-chroot /mnt touch /etc/srvmode.conf
+###
+echo 'sysctl fs.inotify.max_user_watches=600000' >/mnt/etc/sysctl.d/90-max_user_watches.conf
+echo 'ACTION=="add", SUBSYSTEM=="pci", ATTR{power/control}="auto"' >/mnt/etc/udev/rules.d/pci_pm.rules
+cat >/mnt/etc/udev/rules.d/60-ioschedulers.rules <<EOF
+# set scheduler for NVMe
+ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", ATTR{queue/scheduler}="none"
+# set scheduler for SSD and eMMC
+ACTION=="add|change", KERNEL=="sd[a-z]|mmcblk[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="kyber"
+# set scheduler for rotating disks
+ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
+EOF
+cat >/mnt/etc/udev/rules.d/69-hdparm.rules <<EOF
+ACTION=="add|change", KERNEL=="sd[a-z]", ATTRS{queue/rotational}=="1", RUN+="/usr/bin/hdparm -a0 /dev/%k"
+EOF
+# ALSA Audio setting
+cat >/mnt/etc/udev/rules.d/99-alsa-prealloc.rules <<EOF
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="pcmC0D0p", RUN+="/bin/sh -c 'echo 1024 > /proc/asound/card0/pcm0p/sub0/prealloc'"
+EOF
+# cat >/mnt/etc/udev/rules.d/80-usbsound.rules <<EOF
+# ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="8888", ATTR{idProduct}=="1717", RUN+="/bin/systemctl start shairport-sync.service"
+# EOF
+curl -fsSL https://raw.githubusercontent.com/bb-qq/r8152/master/50-usb-realtek-net.rules >/mnt/etc/udev/rules.d/50-usb-realtek-net.rules
+# hot plug
+#curl -fsSL https://raw.githubusercontent.com/bb-qq/r8152/master/51-usb-r8152-net.rules >/mnt/etc/udev/rules.d/51-usb-r8152-net.rules
+# USB Affinity
+curl -fsSL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/usb-affinity.service >/mnt/usr/lib/systemd/system/usb-affinity.service
+arch-chroot /mnt systemctl enable usb-affinity
+
+## Patch
+sed -i 's/#Storage=auto/Storage=none/' /mnt/etc/systemd/journald.conf
+sed -i 's/wait-online/wait-online --any/' /mnt/usr/lib/systemd/system/systemd-networkd-wait-online.service
+sed -i '/^\[Service\]$/iAfter=mpd.service\n' /mnt/usr/lib/systemd/system/rc-local.service
+
+### install config file
+# curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/pacman.conf >/mnt/etc/pacman.conf
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/update >/mnt/root/.update
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/timezone.sh >/mnt/usr/bin/timezone.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/sqzlite-cfg.sh >/mnt/usr/bin/sqzlite-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/nfs-cfg.sh >/mnt/usr/bin/nfs-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/nfserver-cfg.sh >/mnt/usr/bin/nfserver-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/smb-cfg.sh >/mnt/usr/bin/smb-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/ether-cfg.sh >/mnt/usr/bin/ether-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/kernel-cfg.sh >/mnt/usr/bin/kernel-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/cpu-cfg.sh >/mnt/usr/bin/cpu-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/partimnt-cfg.sh >/mnt/usr/bin/partimnt-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/update_scpt.sh >/mnt/usr/bin/update_scpt.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/player-cfg.sh >/mnt/usr/bin/player-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/server-cfg.sh >/mnt/usr/bin/server-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/desktop-cfg.sh >/mnt/usr/bin/desktop-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/shairport-cfg.sh >/mnt/usr/bin/shairport-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/mpd-cfg.sh >/mnt/usr/bin/mpd-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/abcde-cfg.sh >/mnt/usr/bin/abcde-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/srvmode-cfg.sh >/mnt/usr/bin/srvmode-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/sync_backup-cfg.sh >/mnt/usr/bin/sync_backup-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/bcache-cfg.sh >/mnt/usr/bin/bcache-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/datacache-cfg.sh >/mnt/usr/bin/datacache-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/hddpower-cfg.sh >/mnt/usr/bin/hddpower-cfg.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/zerowipe.sh >/mnt/usr/bin/zerowipe.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/config.sh >/mnt/usr/bin/config.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/qboot >/mnt/usr/bin/qboot
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/mboot >/mnt/usr/bin/mboot
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/sw >/mnt/usr/bin/sw
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/usb-storage-mount.sh >/mnt/usr/bin/usb-storage-mount.sh
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/90-usb-storage-automount.rules >/mnt/etc/udev/rules.d/90-usb-storage-automount.rules
+curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/config/pagecache-management.sh >/mnt/usr/bin/pagecache-management.sh
+arch-chroot /mnt wget -qP /usr/bin https://raw.githubusercontent.com/sam0402/ArchQ/main/config/pagecache-management.so
+chmod +x /mnt/usr/bin/*.sh /mnt/usr/bin/qboot /mnt/usr/bin/mboot /mnt/usr/bin/sw
+arch-chroot /mnt ln -s /usr/bin/config.sh /usr/bin/config
+
+cat >>/mnt/home/${user}/.bashrc <<EOF
+\$(uname -r | grep -q Qrip) && PSC=36 || PSC=31
+export KVER=\$(uname -r | cut -d- -f3)
+alias ...='cd ../../'
+alias dir='command ls -lSrah'
+alias egrep='egrep --color=auto'
+alias grep='grep --color=auto'
+alias ll='command ls -l --color=auto -v'
+alias ls='command ls --color=auto -v'
+alias abcde='eject -t; abcde'
+alias poweroff='sudo systemctl poweroff'
+alias reboot='sudo systemctl reboot'
+alias qboot='sudo qboot'
+alias mboot='sudo mboot'
+alias config='sudo config.sh'
+alias sw='sudo sw'
+alias df='df -h'
+alias status='systemctl status'
+alias album='kid3-cli -c "set album \"\$ALBUM\""'
+alias artist='kid3-cli -c "set artist \"\$ARTIST\""'
+alias alartist='kid3-cli -c "set albumartist \"\$ALARTIST\""'
+alias track='kid3-cli -c "set title \"\$TRACK\""'
+alias genre='kid3-cli -c "set genre \"\$GENRE\""'
+alias composer='kid3-cli -c "set composer \"\$COMPOSER\""'
+alias date='kid3-cli -c "set date \"\$DATE\""'
+alias disc='kid3-cli -c "set \"Disc Number\" \"\$DISC\""'
+alias trkno='kid3-cli -c "set \"Track Number\" \"\$TRKNO\""'
+alias rmcover='kid3-cli -c "set picture \"\""' 
+alias wipedir='function _f() { for i in {1..5}; do find "\$1" -exec scrub -Sp fillzero {} \\;; done; rm -rf "\$1"; } ; _f'
+alias hcp='function _f() { echo "\$1 >> \$2"; for i in {1..50}; do [ -z \$2 ] && break; nocache cp -a "\$1" "\$2";echo -n .\$((\$i*2));nocache cp -a "\$2"/"\$1" .;done; }; _f'
+alias fflac='function _f() { mkdir -p "\$2"/"\$1"; cp "\$1"/*.{pdf,jp*g} "\$2"/"\$1"; for i in "\$1"/*.flac; do ffmpeg -i "\$i" -vn -c:a flac -compression_level 1 -fflags +bitexact "\$2"/"\$i"; done; } ; _f'
+alias dflac='function _f() { for d in "\$1"/*;do fflac "\$d" "\$2";done; }; _f'
+EOF
+sed -i 's/\\h/\\h:\\[\\e[${PSC}m\\]$KVER\\[\\e[m\\]/' /mnt/home/${user}/.bashrc
+## htop configure
+mkdir -p /mnt/root/.config/htop /mnt/home/${user}/.config/htop
+echo "screen:Main=PID USER PRIORITY NICE M_VIRT M_RESIDENT M_SHARE STATE PERCENT_CPU PERCENT_MEM TIME PROCESSOR COMM Command" >/mnt/root/.config/htop/htoprc
+echo "screen:Main=PID USER PRIORITY NICE M_VIRT M_RESIDENT M_SHARE STATE PERCENT_CPU PERCENT_MEM TIME PROCESSOR COMM Command" >/mnt/home/${user}/.config/htop/htoprc
+arch-chroot /mnt chown -R ${user}: /home/${user}/.config
+
+cat >>/mnt/root/.bashrc <<EOF
+\$(uname -r | grep -q Qrip) && PSC=36 || PSC=31
+export KVER=\$(uname -r | cut -d- -f3)
+PS1='[\u@\h:\[\e[\${PSC}m\]\$KVER\[\e[m\] \W]\\$ '
+alias ...='cd ../../'
+alias dir='command ls -lSrah'
+alias egrep='egrep --color=auto'
+alias grep='grep --color=auto'
+alias ll='command ls -l --color=auto -v'
+alias ls='command ls --color=auto -v'
+alias df='df -h'
+alias status='systemctl status'
+EOF
+# echo 'server-cfg.sh' >/mnt/root/.bash_profile
+# echo 'rm /root/.bash_profile' >>/mnt/root/.bash_profile
+rm -f /mnt/root/*.tar.zst /mnt/root/*.tar.xz
+# Detect other OS
+if [ -n "$old_efi" ]; then
+    arch-chroot /mnt mount "$old_efi" /mnt
+    arch-chroot /mnt os-prober
+    sleep 2
+    arch-chroot /mnt grub-mkconfig -o /boot/grub/grub.cfg
+fi
+
+dialog --stdout --title "ArchQ" --pause "\n ArchQ has been installed.\nPlease unplug the USB drive.\n\nThe system will reboot in 10 seconds." 12 50 10; clear
+reboot
