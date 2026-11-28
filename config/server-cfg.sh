@@ -198,39 +198,48 @@ EOF
             pacman -U --noconfirm /tmp/*.pkg.tar.zst
             systemctl enable --now mympd
             servs=$(echo " $servs " | sed 's/ mympd / /' | xargs)
+        elif [[ $server =~ o. ]]; then
+            if ! pacman -Q rompr >/dev/null 2>&1; then
+                wget -P /tmp https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rompr-2.29-1-any.pkg.tar.zst
+                wget -P /tmp https://archive.archlinux.org/packages/n/nginx/nginx-1.22.1-2-x86_64.pkg.tar.zst
+                wget -P /tmp https://archive.archlinux.org/packages/p/php/php-8.2.5-1-x86_64.pkg.tar.zst
+                wget -P /tmp https://archive.archlinux.org/packages/p/php-sqlite/php-sqlite-8.2.5-1-x86_64.pkg.tar.zst
+                wget -P /tmp https://archive.archlinux.org/packages/p/php-gd/php-gd-8.2.5-1-x86_64.pkg.tar.zst
+                wget -P /tmp https://archive.archlinux.org/packages/p/php-fpm/php-fpm-8.2.5-1-x86_64.pkg.tar.zst
+                wget -P /tmp https://archive.archlinux.org/packages/i/imagemagick/imagemagick-7.1.1.8-1-x86_64.pkg.tar.zst
+                wget -P /tmp https://archive.archlinux.org/packages/p/python-websockets/python-websockets-17.2-1-x86_64.pkg.tar.zst
+                pacman -U --noconfirm /tmp/*.pkg.tar.zst
+                ### Setup RompR
+                mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
+                curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rompr_nginx >/etc/nginx/sites-available/rompr
+                curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/cantata_nginx >/etc/nginx/sites-available/cantata
+                sed -i 's/hostname/'"${HOSTNAME,,}"'/' /etc/nginx/sites-available/rompr
+                sed -i 's/hostname/'"${HOSTNAME,,}"'/' /etc/nginx/sites-available/cantata
+                ln -sf /etc/nginx/sites-available/rompr /etc/nginx/sites-enabled/rompr
+                ln -sf /etc/nginx/sites-available/cantata /etc/nginx/sites-enabled/cantata
+                grep -q 'sites-enabled' /etc/nginx/nginx.conf || sed -i \
+                    -e '$i include /etc/nginx/sites-enabled/*;' \
+                    -e '35,79s/^[[:space:]]*[^#]/#&/' \
+                    /etc/nginx/nginx.conf
+                sed -i \
+                    -e 's/max_execution_time =.*/max_execution_time = 1800/' \
+                    -e 's/post_max_size =.*/post_max_size = 256M/' \
+                    -e 's/upload_max_filesize =.*/upload_max_filesize = 10M/' \
+                    -e 's/max_file_uploads =.*/max_file_uploads = 200/' \
+                    -e 's/;extension=pdo_sqlite/extension=pdo_sqlite/' \
+                    -e 's/;extension=gd/extension=gd/' \
+                    -e 's/;extension=intl/extension=intl/' \
+                    /etc/php/php.ini
+                grep -q 'ExecStartPre=mkdir -p /var/log/nginx' /usr/lib/systemd/system/nginx.service || \
+                    sed -i '/ExecStart=/i ExecStartPre=mkdir -p \/var\/log\/nginx' /usr/lib/systemd/system/nginx.service
+                chmod 644 /etc/nginx/sites-enabled/*
+                systemctl daemon-reload
+            fi
+            servs=${servs/nginx/}; servs=${servs/php-fpm/}; servs=${servs/avahi-daemon/};
+            systemctl enable --now nginx php-fpm avahi-daemon
         elif [[ $player == "P" ]] && pacman -Q mympd >/dev/null 2>&1; then
             systemctl enable --now mympd
             servs=${servs/mympd/}
-        fi
-        if [[ $server =~ o. ]]; then
-            wget -P /tmp https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rompr-2.29-1-any.pkg.tar.zst
-            wget -P /tmp https://archive.archlinux.org/packages/p/python-websockets/python-websockets-17.2-1-x86_64.pkg.tar.zst
-            pacman -U --noconfirm /tmp/rompr-*.pkg.tar.zst /tmp/python-websockets-*-x86_64.pkg.tar.zst
-            ### Setup RompR
-            mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
-            curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rompr_nginx >/etc/nginx/sites-available/rompr
-            curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/cantata_nginx >/etc/nginx/sites-available/cantata
-            sed -i 's/hostname/'"${HOSTNAME,,}"'/' /etc/nginx/sites-available/rompr
-            sed -i 's/hostname/'"${HOSTNAME,,}"'/' /etc/nginx/sites-available/cantata
-            ln -s /etc/nginx/sites-available/rompr /etc/nginx/sites-enabled/rompr
-            ln -s /etc/nginx/sites-available/cantata /etc/nginx/sites-enabled/cantata
-            sed -i \
-                -e '$i include /etc/nginx/sites-enabled/*;' \
-                -e '35,79s/^[[:space:]]*[^#]/#&/' \
-                /etc/nginx/nginx.conf
-            sed -i \
-                -e 's/max_execution_time =.*/max_execution_time = 1800/' \
-                -e 's/post_max_size =.*/post_max_size = 256M/' \
-                -e 's/upload_max_filesize =.*/upload_max_filesize = 10M/' \
-                -e 's/max_file_uploads =.*/max_file_uploads = 200/' \
-                -e 's/;extension=pdo_sqlite/extension=pdo_sqlite/' \
-                -e 's/;extension=gd/extension=gd/' \
-                -e 's/;extension=intl/extension=intl/' \
-                /etc/php/php.ini
-            sed -i '/ExecStart=/i ExecStartPre=mkdir -p \/var\/log\/nginx' /usr/lib/systemd/system/nginx.service
-            chmod 644 /etc/nginx/sites-enabled/*
-            servs=${servs/nginx/}; servs=${servs/php-fpm/}; servs=${servs/avahi-daemon/};
-            systemctl enable nginx php-fpm avahi-daemon
         fi
 # cpu isolation
         if [ $cpus -ge 6 ]; then
