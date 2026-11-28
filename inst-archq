@@ -225,7 +225,7 @@ pacstrap /mnt base linux linux-firmware grub efibootmgr mkinitcpio os-prober gpt
         which glibc cifs-utils icu parted scrub mc usbutils tmux rsync nfs-utils \
         fmt libcdio libupnp liburing cdparanoia libcdio-paranoia libcddb faad2 libmad \
         confuse libplist libsodium libuv libwebsockets mxml protobuf protobuf-c python-mpd2 \
-        nginx libwmf libjxl libconfig \
+        libwmf libjxl libconfig \
         openmpi fftw boost openpmix hwloc taglib lua \
         perl-webservice-musicbrainz perl-musicbrainz-discid perl-net-ssleay perl-io-socket-ssl perl-uri perl-mojolicious \
         alsa-lib ffmpeg mympd ncmpcpp mpc rc-local \
