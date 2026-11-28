@@ -102,25 +102,27 @@ case $server in
     LMS)
         player=$(dialog --stdout --title "ArchQ" --menu "Squeezelite Enable" 7 0 0 S Enable N Disable) || exit 1
         ;;
+
     MPD-Net|myMPD|RompR)
         case "$server" in
-            MPD-Net) pfx="n"; player=P ;;
-            myMPD)  pfx="y"; player=P ;;
-            RompR)  pfx="o"; player=P ;;
+            MPD-Net) pfx="m" ;;
+            myMPD)   pfx="y" ;;
+            RompR)   pfx="o" ;;
         esac
-    if [[ $server =~ MPD ]] || [[ $server == RompR ]]; then
-            choice=$(dialog --stdout --title "ArchQ" \
+
+        choice=$(dialog --stdout --title "ArchQ" \
             --radiolist "Select MPD version" 7 0 0 \
-            mP "PCM: WAV, AIFF only; HiSQ" off \
-            mF "+Flac; Radio: FLAC, MP3" on \
-            mX "+DSD; Radio: FLAC" off \
-            mQ "Qobuz: PCM, FLAC only; Radio: FLAC" off \
-            mR "Radio: +AAC OPUS; Output: +Slim" off \
-            mS "Stream: Radio: FLAC AAC; Output: +Slim, Http" off \
-            mM "MPEG: All +AAC, ALAC; Output: +Slim, Http" off \
-        ) || exit 1
-    fi
+            ${pfx}P "PCM: WAV, AIFF only; HiSQ" off \
+            ${pfx}F "+Flac; Radio: FLAC, MP3" on \
+            ${pfx}X "+DSD; Radio: FLAC" off \
+            ${pfx}Q "Qobuz: PCM, FLAC only; Radio: FLAC" off \
+            ${pfx}R "Radio: +AAC OPUS; Output: +Slim" off \
+            ${pfx}S "Stream: Radio: FLAC AAC; Output: +Slim, Http" off \
+            ${pfx}M "MPEG: All +AAC, ALAC; Output: +Slim, Http" off \
+            ) || exit 1
+
         server="$choice"
+        player=P
         ;;
     Player)
         player=$(dialog --stdout --title "ArchQ" \
