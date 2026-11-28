@@ -92,11 +92,11 @@ server=$(dialog --stdout --title "ArchQ" \
         LMS "Lyrion Music Server" \
         MPD-Net "& iOS|text-based client(rmpc|ncmpcpp)" \
         myMPD "& myMPD web-based client" \
+        RompR "MPD & RompR web-based client" \
         Roon "Roon Server" \
         HQPE5 "HQPlayer Embedded 5" \
         HQPE4 "HQPlayer Embedded 4" \
         Player "Pcmrecv|Airplay|Squeezelite|Roonbridge|HQP NAA" ) || exit 1; clear
-    #   RompR "MPD & RompR web-based client" \
 
 case $server in
     LMS)
@@ -451,7 +451,7 @@ case $server in
         ### Install RompR
         if [[ $server =~ o. ]]; then
             echo -e "\n${c_blue_b}Install RompR ...${c_gray}\n"
-            # pacstrap /mnt nginx php-sqlite php-gd php-fpm php-intl imagemagick
+            pacstrap /mnt nginx php-sqlite php-gd php-fpm php-intl imagemagick
             arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rompr-2.29-1-any.pkg.tar.zst
             arch-chroot /mnt wget -P /root https://archive.archlinux.org/packages/p/python-websockets/python-websockets-17.2-1-x86_64.pkg.tar.zst
             arch-chroot /mnt pacman -U --noconfirm /root/rompr-2.00-1-any.pkg.tar.zst /root/python-websockets-17.2-1-x86_64.pkg.tar.zst
