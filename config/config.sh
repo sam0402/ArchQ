@@ -20,7 +20,7 @@ pacman -Q pcmrecv >/dev/null 2>&1 && ! systemctl is-active --quiet squeezelite &
 }
 
 pacman -Q shairport-sync >/dev/null 2>&1 && MENU+='A Airplay '
-awk '/^HugePages_Total:/ {exit !($2 >= 512)}' /proc/meminfo && MENU+='G HugePages ' || MENU+='G DataCache '
+awk '/^HugePages_Total:/ {f=1; exit !($2 >= 512)} END {if (!f) exit 1}' /proc/meminfo && MENU+='G HugePages ' || MENU+='G DataCache '
 if [ -f /root/.advence ]; then
    MENU2='R "abCDe ripper" P Player O Server I "Service mode" J "Backup/Restore" C "CPU frequency" Z "Format/0 Wipe" N "NFS mount" B "SMB/CIFS mount" E Network V "NFS Server" Y Bcache T Timezone '
 	find /dev/disk/by-id/usb-* | grep -q 'usb' && MENU2+='W "HDD Poweroff" '
