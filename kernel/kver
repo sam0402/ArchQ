@@ -8,7 +8,7 @@ Q352-6.18.7-61:≦6 Core HugePages
 Q352-6.18.7-81:≦8 Core HugePages
 Q441-6.18.7-6s:≦6 Core @Seagate
 Q441C-6.18.7-8:≦6 Core Console
-Q220-6.18.7-4:≦4 Core
+Q220-6.18.7-41:≦4 Core HugePages
 A264-6.18.7-81:≦8 Core AMD HugePages
 A220-6.18.7-8:≦8 Core AMD
 A88-6.18.7-8:≦8 Core AMD
