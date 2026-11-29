@@ -341,13 +341,18 @@ arch-chroot /mnt pacman-key --populate archlinux
 sed -i '84,85 s/^/#/' /mnt/etc/pacman.conf
 arch-chroot /mnt pacman -Sy
 
-sed -i 's/^#\?GRUB_DISABLE_OS_PROBER/GRUB_DISABLE_OS_PROBER/;s/^#\?GRUB_DISABLE_SUBMENU=.*$/GRUB_DISABLE_SUBMENU=y/' /mnt/etc/default/grub
-sed -i 's/loglevel=3/loglevel=0 nohz=off idle=poll rcu_nocb_poll rcu.blimit=0 relax_domain_level=0 skew_tick=0 nosmt noirqdebug no_timer_check clocksource=tsc tsc=reliable tsc=noirqtime tsc=nowatchdog hpet=disable iomem=relaxed ipv6.disable=1 vsyscall=none/' \
-/mnt/etc/default/grub
+grep -qE "Model name.*[NU]" <(lscpu) || P="rcu_nocb_poll "
+sed -i \
+  -e 's/^#\?GRUB_DISABLE_OS_PROBER/GRUB_DISABLE_OS_PROBER/' \
+  -e 's/^#\?GRUB_DISABLE_SUBMENU=.*/GRUB_DISABLE_SUBMENU=y/' \
+  -e "s/loglevel=3/loglevel=0 nohz=off idle=poll ${P}rcu.blimit=0 relax_domain_level=0 skew_tick=0 nosmt noirqdebug no_timer_check clocksource=tsc tsc=reliable tsc=noirqtime tsc=nowatchdog hpet=disable iomem=relaxed ipv6.disable=1 vsyscall=none/" \
+  /mnt/etc/default/grub
+  
 arch-chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot --removable --bootloader-id=$hostname
 
-echo $device | grep -q nvme && sed -i 's/MODULES=()/MODULES=(nvme)/' /mnt/etc/mkinitcpio.conf
-[ $f2fs = X ] && sed -i 's/MODULES=()/MODULES=(xfs)/' /mnt/etc/mkinitcpio.conf
+echo $device | grep -q nvme && sed -i 's/^MODULES=(\(.*\))/MODULES=(\1 nvme)/' /mnt/etc/mkinitcpio.conf
+echo $device | grep -q mmcblk && sed -i 's/^MODULES=(\(.*\))/MODULES=(\1 mmc_core mmc_block sdhci sdhci_pci)/' /mnt/etc/mkinitcpio.conf
+[ $f2fs = X ] && sed -i 's/^MODULES=(\(.*\))/MODULES=(\1 xfs)/' /mnt/etc/mkinitcpio.conf
 
 ### Kernel
 [ $cpu = amd ] && { ker=A220; kver='6.18.7-8'; }
@@ -360,10 +365,10 @@ arch-chroot /mnt grub-mkconfig -o /boot/grub/grub.cfg
 isocpu=''
 cpus=$(getconf _NPROCESSORS_CONF)
 [ "$(cat /sys/devices/system/cpu/smt/active)" = 1 ] && cpus=$((cpus/2))
-iso_1st=$((cpus-1)); iso_2nd=$((cpus/2))
+iso_1st=$((cpus-1)); iso_2nd=$((cpus/2)); irqaff=$((cpus-2))
 #cpus=$(getconf _NPROCESSORS_ONLN)
-[ $cpus -ge 4 ] && [[ $server = LMS || $player =~ S ]] && isocpu="isolcpus=$iso_1st rcu_nocbs=$iso_1st "
-[ $cpus -ge 6 ] && [ $server = LMS ] && [[ $player =~ S ]] && isocpu="isolcpus=$iso_1st,$iso_2nd rcu_nocbs=$iso_1st,$iso_2nd "
+[ $cpus -ge 4 ] && [[ $server = LMS || $player =~ S || $player =~ P ]] && isocpu="irqaffinity=1-$irqaff isolcpus=$iso_1st rcu_nocbs=$iso_1st "
+[ $cpus -ge 6 ] && [ $server = LMS ] && [[ $player =~ S || $player =~ P ]] && isocpu="irqaffinity=1-$irqaff isolcpus=$iso_1st,$iso_2nd rcu_nocbs=$iso_1st,$iso_2nd "
 
 ## server
 case $server in
@@ -391,7 +396,7 @@ case $server in
         arch-chroot /mnt systemctl enable roonserver
         ;;
     m?|y?|o?)
-        [ $cpus -ge 6 ] && isocpu="rcu_nocbs=$iso_1st "
+        [ $cpus -ge 6 ] && isocpu="irqaffinity=1-$irqaff rcu_nocbs=$iso_1st "
         case "$server" in
             *P) MPD=pcmnet ;;
             *X) MPD=dsdnet ;;
@@ -668,6 +673,7 @@ arch-chroot /mnt systemctl enable usb-affinity
 sed -i 's/#Storage=auto/Storage=none/' /mnt/etc/systemd/journald.conf
 sed -i 's/wait-online/wait-online --any/' /mnt/usr/lib/systemd/system/systemd-networkd-wait-online.service
 sed -i '/^\[Service\]$/iAfter=mpd.service\n' /mnt/usr/lib/systemd/system/rc-local.service
+sed -i 's|^ExecStart=/usr/bin/ntpd |ExecStart=/usr/bin/timeout 12s /usr/bin/ntpd |' /mnt/usr/lib/systemd/system/ntpdate.service
 
 ### install config file
 # curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/pacman.conf >/mnt/etc/pacman.conf
