@@ -224,7 +224,7 @@ cpu=intel; grep -q AMD /proc/cpuinfo && cpu=amd
 echo -e "\n${c_blue_b}Install Arch Linux package ...${c_gray}\n"
 pacstrap /mnt base linux linux-firmware grub efibootmgr mkinitcpio os-prober gptfdisk f2fs-tools xfsprogs openssh dhclient \
         vim nano wget avahi sudo dialog cpupower lm_sensors ntp hdparm htop iwd nocache libevl \
-        which glibc cifs-utils icu parted scrub mc usbutils tmux rsync nfs-utils \
+        which glibc cifs-utils icu parted scrub mc usbutils tmux rsync nfs-utils ethtool \
         fmt libcdio libupnp liburing cdparanoia libcdio-paranoia libcddb faad2 libmad \
         confuse libplist libsodium libuv libwebsockets mxml protobuf protobuf-c python-mpd2 \
         libwmf libjxl libconfig \
@@ -295,6 +295,7 @@ set +e
 while read ether; do
     npath='/etc/systemd/network/'
     #touch \${npath}\${ether}_\$(uname -r | cut -d- -f3)
+    ethtool --set-eee \${ether} eee off
     if [ ! -f "\$npath""10-\${ether}.network" ]; then
         cd \$npath
         source=\$(ls 10-en*.network | head -n 1)
@@ -505,9 +506,10 @@ EOF
     while read PID; do 
         taskset -cp 0-\$((\$(getconf _NPROCESSORS_ONLN)-2)) \$PID
     done <<< \$(ps -eLo tid,comm,psr | grep -vE 'l-output|v-audio' | grep "\$((\$(getconf _NPROCESSORS_ONLN)-1))\$" | awk '{print \$1}')
+    systemctl is-active pcmrecv >/dev/null || ps -eLo tid,comm | awk '\$2 == "output:ArchQ" {print \$1; exit}' | xargs -r taskset -cp "\$((\$(getconf _NPROCESSORS_ONLN)-1))"
 EOF
-        sed -i '/dop/i\\tcpu_affinity\t"'"$iso_1st"'"' /mnt/etc/mpd.conf
         fi
+        ### end of cpus -ge 6
         cat >>/mnt/etc/rc.local <<EOF
 fi
 
@@ -634,7 +636,7 @@ curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/asound.conf >/
 arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/lame-3.100-4-x86_64.pkg.tar.zst
 arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/libmad-0.15.1b-12-x86_64.pkg.tar.zst
 arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/linux-firmware-realtek-20260221-1-any.pkg.tar.zst
-arch-chroot /mnt pacman -U --noconfirm --overwrite '*' /root/lame-3.100-4-x86_64.pkg.tar.zst /root/libmad-0.15.1b-12-x86_64.pkg.tar.zst /root/linux-firmware-realtek-20260221-1-any.pkg.tar.zst
+arch-chroot /mnt pacman -U --noconfirm --overwrite '*' /root/lame-3.100-4-x86_64.pkg.tar.zst /root/libmad-0.15.1b-12-x86_64.pkg.tar.zst /root/linux-firmware-realtek-20260221-1-any.pkg.tar.zst /root/ethtool-1%3A6.5-1-x86_64.pkg.tar.zst
 
 arch-chroot /mnt systemctl disable avahi-daemon.socket
 arch-chroot /mnt systemctl enable sshd ntpdate rc-local cpupower
@@ -673,7 +675,7 @@ arch-chroot /mnt systemctl enable usb-affinity
 sed -i 's/#Storage=auto/Storage=none/' /mnt/etc/systemd/journald.conf
 sed -i 's/wait-online/wait-online --any/' /mnt/usr/lib/systemd/system/systemd-networkd-wait-online.service
 sed -i '/^\[Service\]$/iAfter=mpd.service\n' /mnt/usr/lib/systemd/system/rc-local.service
-sed -i 's|^ExecStart=/usr/bin/ntpd |ExecStart=/usr/bin/timeout 12s /usr/bin/ntpd |' /mnt/usr/lib/systemd/system/ntpdate.service
+sed -i '/ExecStart/iTimeoutStartSec=15\nExecStartPre=/usr/bin/timedatectl set-time "2026-12-01"' /mnt/usr/lib/systemd/system/ntpdate.service
 
 ### install config file
 # curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/pacman.conf >/mnt/etc/pacman.conf
