@@ -506,7 +506,7 @@ EOF
     while read PID; do 
         taskset -cp 0-\$((\$(getconf _NPROCESSORS_ONLN)-2)) \$PID
     done <<< \$(ps -eLo tid,comm,psr | grep -vE 'l-output|v-audio' | grep "\$((\$(getconf _NPROCESSORS_ONLN)-1))\$" | awk '{print \$1}')
-    systemctl is-active pcmrecv >/dev/null || ps -eLo tid,comm | awk '\$2 == "output:ArchQ" {print \$1; exit}' | xargs -r taskset -cp "\$((\$(getconf _NPROCESSORS_ONLN)-1))"
+    systemctl is-active pcmrecv >/dev/null || sed -i '/dop/i\\tcpu_affinity\t"'"$iso_1st"'"' /mnt/etc/mpd.conf
 EOF
         fi
         ### end of cpus -ge 6
