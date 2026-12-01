@@ -7,7 +7,7 @@ c_blue_b=$'\e[1;38;5;27m'
 c_gray=$'\e[m'
 
 cpus=$(getconf _NPROCESSORS_CONF)
-iso_1st=$((cpus-1)); iso_2nd=$((cpus/2-1))
+iso_1st=$((cpus-1)); iso_2nd=$((cpus/2-1)); irqaff=$((cpus-2))
 
 servs=''
 pacman -Q lyrionmusicserver >/dev/null 2>&1 && servs+='lyrionmusicserver '
@@ -92,7 +92,7 @@ case $server in
         /usr/bin/player-cfg.sh
         ;;
     LMS)
-        isocpu="isolcpus=$iso_1st rcu_nocbs=$iso_1st "
+        isocpu="irqaffinity=1-$irqaff isolcpus=$iso_1st rcu_nocbs=$iso_1st "
         if ! pacman -Q lyrionmusicserver >/dev/null 2>&1; then
             echo -e "\n${c_blue_b}Install Lyrion Music Server ...${c_gray}\n"
             pacman -S perl-webservice-musicbrainz perl-musicbrainz-discid perl-net-ssleay perl-io-socket-ssl perl-uri perl-mojolicious
@@ -127,7 +127,7 @@ case $server in
         systemctl enable --now roonserver
         ;;
     m?|y?|o?)
-        isocpu="rcu_nocbs=0-$iso_1st "
+        isocpu="irqaffinity=1-$irqaff rcu_nocbs=$iso_1st "
         if ! grep -qe 'eLo' /etc/rc.local; then
             sed -i '$d' /etc/rc.local
             cat >>/etc/rc.local <<EOF
@@ -142,8 +142,9 @@ EOF
     while read PID; do 
         taskset -cp 0-\$((\$(getconf _NPROCESSORS_ONLN)-2)) \$PID
     done <<< \$(ps -eLo tid,comm,psr | grep -vE 'l-output|v-audio' | grep "\$((\$(getconf _NPROCESSORS_ONLN)-1))\$" | awk '{print \$1}')
-    systemctl is-active pcmrecv >/dev/null || sed -i '/dop/i\\tcpu_affinity\t"'"$iso_1st"'"' /etc/mpd.conf
 EOF
+                ! systemctl is-active --quiet pcmrecv && ! grep -q '^[[:space:]]*cpu_affinity' /etc/mpd.conf && \
+                    sed -i '/dop/i\\tcpu_affinity\t"'"$iso_1st"'"' /etc/mpd.conf
             fi
 
         cat >>/etc/rc.local <<EOF
@@ -250,7 +251,7 @@ EOF
 # cpu isolation
         if [ $cpus -ge 6 ]; then
             echo cpu isolation ...
-            sed -i 's/GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX="'"$isocpu"'"/' /etc/default/grub
+            sed -i 's/GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX="hugepages=1024 '"$isocpu"'"/' /etc/default/grub
             grub-mkconfig -o /boot/grub/grub.cfg
         fi
         ### Start mpd.. etc. service
