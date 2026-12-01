@@ -13,10 +13,19 @@ servs=''
 pacman -Q lyrionmusicserver >/dev/null 2>&1 && servs+='lyrionmusicserver '
 pacman -Q mpd >/dev/null 2>&1 && servs+='mpd '
 pacman -Q mympd >/dev/null 2>&1 && servs+='mympd '
-# pacman -Q roonserver >/dev/null 2>&1 && servs+='roonserver '
-# pacman -Q hqplayerd >/dev/null 2>&1 && servs+='hqplayerd '
 pacman -Q nginx >/dev/null 2>&1 && servs+='nginx '
 pacman -Q php-fpm >/dev/null 2>&1 && servs+='php-fpm '
+pacman -Q avahi >/dev/null 2>&1 && servs+='avahi-daemon '
+pacman -Q pcmrecv >/dev/null 2>&1 && servs+='pcmrecv '
+[[ -f /usr/lib/systemd/system/roonserver.service ]] && servs+='roonserver '
+[[ -f /usr/lib/systemd/system/hqplayerd.service ]] && servs+='hqplayerd '
+
+remove_serv() {
+    local s
+    for s in "$@"; do
+        servs=$(echo " $servs " | sed "s/ $s / /g" | xargs)
+    done
+}
 
 set_mimalloc() {
     awk '/^HugePages_Total:/ {exit !($2 >= 512)}' /proc/meminfo && {
@@ -93,9 +102,9 @@ case $server in
             set_mimalloc /usr/lib/systemd/system/lyrionmusicserver.service
         fi
 
-        servs=${servs/lyrionmusicserver/}
+        remove_serv lyrionmusicserver
         systemctl daemon-reload
-        systemctl disable --now $servs
+        [[ -n $servs ]] && systemctl disable --now $servs
         systemctl enable --now lyrionmusicserver
         
         sed -i 's/GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX="'"$isocpu"'"/' /etc/default/grub
@@ -112,32 +121,38 @@ case $server in
             sed -i 's/exec "$HARDLINK" "$SCRIPT.dll" "$@"/exec nice -n -20 "$HARDLINK" "$SCRIPT.dll" "$@"/g' /opt/RoonServer/Appliance/RAATServer
         fi
 
-        servs=${servs/roonserver/}
-        systemctl disable --now $servs
+        remove_serv roonserver
+        systemctl daemon-reload
+        [[ -n $servs ]] && systemctl disable --now $servs
         systemctl enable --now roonserver
         ;;
     m?|y?|o?)
         isocpu="rcu_nocbs=0-$iso_1st "
-        if ! grep -q 'eLo' /etc/rc.local; then
-        sed -i '$d' /etc/rc.local
-        cat >>/etc/rc.local <<EOF
+        if ! grep -qe 'eLo' /etc/rc.local; then
+            sed -i '$d' /etc/rc.local
+            cat >>/etc/rc.local <<EOF
 if systemctl is-active mpd >/dev/null; then
     mpc enable ArchQ >/dev/null 2>&1
-    chrt -fp 85 \$(pgrep mpd)
-    chrt -fp 54 \$(pgrep ksoftirqd/\$(ps -eLo comm,cpuid | grep "output:ArchQ" | awk '{print \$2}'))
+    chrt -fp 35 \$(pgrep -x mpd)
+    chrt -fp 45 \$(pgrep ksoftirqd/\$(ps -eLo comm,cpuid | grep "output:ArchQ" | awk '{print \$2}'))
 EOF
-        if [ $cpus -ge 6 ]; then
-        cat >>/etc/rc.local <<EOF
+            if [ $cpus -ge 6 ] && ! grep -qe '-output' /etc/rc.local; then
+                cat >>/etc/rc.local <<EOF
+    sleep 5
     while read PID; do 
-        taskset -cp 0-\$((\$(getconf _NPROCESSORS_CONF)-1)) \$PID
-    done <<< \$(ps -eLo command,comm,tid,psr | grep -v '^\[\|output' | grep "\$((\$(getconf _NPROCESSORS_ONLN)-1))\$" | awk '{print \$(NF-1)}')
+        taskset -cp 0-\$((\$(getconf _NPROCESSORS_ONLN)-2)) \$PID
+    done <<< \$(ps -eLo tid,comm,psr | grep -vE 'l-output|v-audio' | grep "\$((\$(getconf _NPROCESSORS_ONLN)-1))\$" | awk '{print \$1}')
+    systemctl is-active pcmrecv >/dev/null || sed -i '/dop/i\\tcpu_affinity\t"'"$iso_1st"'"' /etc/mpd.conf
 EOF
-        fi
+            fi
+
         cat >>/etc/rc.local <<EOF
 fi
 
+exit 0
 EOF
-    fi
+        fi
+
         case "$server" in
             *U) MPD=ul ;;
             *I) MPD=light ;;
@@ -170,7 +185,6 @@ EOF
                 pacman -U --noconfirm /tmp/*.pkg.tar.zst
                 sed -i '58,92d' /usr/bin/mpd-plugin.py
                 sed -i '/ExecStart=/i ExecStartPre=systemctl start avahi-daemon' /usr/lib/systemd/system/owntone.service
-                sed -i '$d' /etc/rc.local
                 curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/mpd-proxy\@.service >/etc/systemd/system/mpd-proxy\@.service
             fi
             if [[ $(pacman -Q mpd-${MPD} | awk '{print $2}') != ${mpdver} ]]; then
@@ -190,14 +204,15 @@ EOF
                 systemctl restart mpd
             fi
         fi
+        client_servs=''
         if [[ $server =~ y. ]]; then
             pacman -Q mympd >/dev/null 2>&1 ||   wget -P /tmp https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/mympd-${mympdver}-x86_64.pkg.tar.zst
             pacman -Q libnewt >/dev/null 2>&1 || wget -P /tmp https://archive.archlinux.org/packages/l/libnewt/libnewt-0.52.24-2-x86_64.pkg.tar.zst
             mkdir -p /var/lib/private/mympd/config/
             echo 'Unknown' >/var/lib/private/mympd/config/album_group_tag
-            pacman -U --noconfirm /tmp/*.pkg.tar.zst
-            systemctl enable --now mympd
-            servs=$(echo " $servs " | sed 's/ mympd / /' | xargs)
+            compgen -G "/tmp/*.pkg.tar.zst" >/dev/null && pacman -U --noconfirm /tmp/*.pkg.tar.zst
+            client_servs='mympd avahi-daemon'
+            remove_serv mympd avahi-daemon
         elif [[ $server =~ o. ]]; then
             if ! pacman -Q rompr >/dev/null 2>&1; then
                 wget -P /tmp https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/rompr-2.29-1-any.pkg.tar.zst
@@ -227,41 +242,40 @@ EOF
                 grep -q 'ExecStartPre=mkdir -p /var/log/nginx' /usr/lib/systemd/system/nginx.service || \
                     sed -i '/ExecStart=/i ExecStartPre=mkdir -p \/var\/log\/nginx' /usr/lib/systemd/system/nginx.service
                 chmod 644 /etc/nginx/sites-enabled/*
-                systemctl daemon-reload
+                chown -R http:http /var/lib/rompr
             fi
-            servs=${servs/nginx/}; servs=${servs/php-fpm/}; servs=${servs/avahi-daemon/};
-            systemctl enable --now nginx php-fpm avahi-daemon
-            servs=${servs/mympd/}
+            client_servs='nginx php-fpm avahi-daemon'
+            remove_serv nginx php-fpm avahi-daemon
         fi
 # cpu isolation
         if [ $cpus -ge 6 ]; then
             echo cpu isolation ...
-            # grep -q '^[[:space:]]*cpu_affinity' /etc/mpd.conf || sed -i '/dop/i\tcpu_affinity\t"'"$iso_1st"'"' /etc/mpd.conf
             sed -i 's/GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX="'"$isocpu"'"/' /etc/default/grub
             grub-mkconfig -o /boot/grub/grub.cfg
         fi
         ### Start mpd.. etc. service
-        servs=$(echo " $servs " | sed 's/ mpd / /' | xargs)
-        # /usr/bin/mpd-cfg.sh
-        usermod -aG optical mpd
-        systemctl enable --now mpd
-        systemctl disable --now $servs mpd.socket
-
+        remove_serv mpd
         if [[ $player == "P" ]]; then
             if ! pacman -Q pcmrecv >/dev/null 2>&1; then
                 wget -P /tmp https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/pcmrecv-0.5-1-x86_64.pkg.tar.zst
                 pacman -U --noconfirm /tmp/pcmrecv-0.5-1-x86_64.pkg.tar.zst
                 set_mimalloc /usr/lib/systemd/system/pcmrecv.service
             fi
-            systemctl daemon-reload
+            remove_serv pcmrecv
+        fi
+        # /usr/bin/mpd-cfg.sh
+        usermod -aG optical mpd
+        systemctl daemon-reload
+        systemctl disable --now $servs mpd.socket
+        systemctl enable --now mpd $client_servs
+
+        if [[ $player == "P" ]]; then
             systemctl enable --now pcmrecv
             pacman -Q squeezelite >/dev/null 2>&1 && systemctl disable --now squeezelite
         fi
 
         if [[ $player == "S" ]]; then
-            systemctl daemon-reload
-            systemctl enable --now squeezelite
-            pacman -Q pcmrecv >/dev/null 2>&1 && systemctl disable --now pcmrecv
+            pacman -Q squeezelite >/dev/null 2>&1 && systemctl enable --now squeezelite
         fi
         server=MPD
         ;;
@@ -300,8 +314,9 @@ EOF
             ln -s /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt
         fi
 
-        servs=${servs/hqplayerd/}
-        systemctl disable --now $servs
+        remove_serv hqplayerd
+        systemctl daemon-reload
+        [[ -n $servs ]] && systemctl disable --now $servs
         systemctl enable --now hqplayerd
         ;;
 esac
