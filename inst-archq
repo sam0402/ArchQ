@@ -346,7 +346,7 @@ grep -qE "Model name.*[NU]" <(lscpu) || P="rcu_nocb_poll "
 sed -i \
   -e 's/^#\?GRUB_DISABLE_OS_PROBER/GRUB_DISABLE_OS_PROBER/' \
   -e 's/^#\?GRUB_DISABLE_SUBMENU=.*/GRUB_DISABLE_SUBMENU=y/' \
-  -e "s/loglevel=3/loglevel=0 nohz=off idle=poll ${P}rcu.blimit=0 relax_domain_level=0 skew_tick=0 nosmt noirqdebug no_timer_check clocksource=tsc tsc=reliable tsc=noirqtime tsc=nowatchdog hpet=disable iomem=relaxed ipv6.disable=1 vsyscall=none/" \
+  -e "s/loglevel=3/loglevel=0 nohz=off idle=poll ${P:-}rcu.blimit=0 relax_domain_level=0 skew_tick=0 nosmt noirqdebug no_timer_check clocksource=tsc tsc=reliable tsc=noirqtime tsc=nowatchdog hpet=disable iomem=relaxed ipv6.disable=1 vsyscall=none/" \
   /mnt/etc/default/grub
   
 arch-chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot --removable --bootloader-id=$hostname
