@@ -44,6 +44,17 @@ cfg_get() {
     echo "$val"
 }
 
+set_mimalloc() {
+    awk '/^HugePages_Total:/ {exit !($2 >= 512)}' /proc/meminfo && {
+        sed -i \
+            -e '/^\[Service\]$/a Environment="MIMALLOC_ALLOW_LARGE_OS_PAGES=1"\nEnvironment="MIMALLOC_EAGER_COMMIT_DELAY=0"' \
+            -e 's|^ExecStart=/usr/bin/pagecache-management\.sh |ExecStart=|' \
+            -e 's|^ExecStart=|ExecStart=/usr/bin/env LD_PRELOAD=/usr/lib/libmimalloc.so.3.5 |' \
+            "$1"
+        [[ "$1" =~ lyrionmusicserver ]] || sed -i 's/^User=.*/User=root/' "$1"
+    }
+}
+
 case $1 in
 Squeezelite)
     CONFIG='/etc/squeezelite.conf'
@@ -76,6 +87,7 @@ Squeezelite)
         pkg_file="/tmp/squeezelite-${target}-x86_64.pkg.tar.zst"
         wget -P /tmp "https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/squeezelite-${target}-x86_64.pkg.tar.zst"
         pacman -U --noconfirm "$pkg_file"
+        set_mimalloc /usr/lib/systemd/system/squeezelite.service
         ver=$(pacman -Q squeezelite | awk '{print $2}')
     fi
 

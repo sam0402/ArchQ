@@ -134,7 +134,6 @@ case $server in
 if systemctl is-active mpd >/dev/null; then
     mpc enable ArchQ >/dev/null 2>&1
     chrt -fp 35 \$(pgrep -x mpd)
-    chrt -fp 45 \$(pgrep ksoftirqd/\$(ps -eLo comm,cpuid | grep "output:ArchQ" | awk '{print \$2}'))
 EOF
             if [ $cpus -ge 6 ] && ! grep -qe '-output' /etc/rc.local; then
                 cat >>/etc/rc.local <<EOF

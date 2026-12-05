@@ -18,6 +18,17 @@ mkgrub(){
     pacman -Q ramroot >/dev/null 2>&1 && sed -i 's/fallback/ramroot/g' $grub_cfg
 }
 
+set_mimalloc() {
+    awk '/^HugePages_Total:/ {exit !($2 >= 512)}' /proc/meminfo && {
+        sed -i \
+            -e '/^\[Service\]$/a Environment="MIMALLOC_ALLOW_LARGE_OS_PAGES=1"\nEnvironment="MIMALLOC_EAGER_COMMIT_DELAY=0"' \
+            -e 's|^ExecStart=/usr/bin/pagecache-management\.sh |ExecStart=|' \
+            -e 's|^ExecStart=|ExecStart=/usr/bin/env LD_PRELOAD=/usr/lib/libmimalloc.so.3.5 |' \
+            "$1"
+        [[ "$1" =~ lyrionmusicserver ]] || sed -i 's/^User=.*/User=root/' "$1"
+    }
+}
+
 s0=off; a0=off; r0=off; h0=off; p0=off
 systemctl is-active --quiet squeezelite    && s0=on
 systemctl is-active --quiet shairport-sync && a0=on
@@ -45,10 +56,11 @@ for p in $player; do
             pacman -Q pcmrecv >/dev/null 2>&1 || {
                 wget -P /tmp https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/pcmrecv-0.5-1-x86_64.pkg.tar.zst
                 pacman -U --noconfirm /tmp/pcmrecv-0.5-1-x86_64.pkg.tar.zst
+                set_mimalloc /usr/lib/systemd/system/pcmrecv.service
             }
             ;;
         S)
-            pacman -Q squeezelite >/dev/null 2>&1 || /usr/bin/sqzlite-cfg.sh
+            pacman -Q squeezelite >/dev/null 2>&1 || /usr/bin/sqzlite-cfg.sh Squeezelite
             ;;
         A)
             if ! pacman -Q shairport-sync >/dev/null 2>&1; then
@@ -60,7 +72,7 @@ for p in $player; do
                 sed -i 's/^\/\?\/\?\tperiod_size = <.*>;/\tperiod_size = 78;/;s/^\/\?\/\?\tbuffer_size = <.*>;/\tbuffer_size = 468;/' /etc/shairport-sync.conf
                 sed -i 's/^\/\?\/\?\tresync_threshold_in_seconds = 0.050;/\tresync_threshold_in_seconds = 0.025;/' /etc/shairport-sync.conf
                 sed -i '/Install/iNice=-20\n' /usr/lib/systemd/system/shairport-sync.service
-                sed -i 's|ExecStart=|ExecStart=/usr/bin/pagecache-management.sh |' /usr/lib/systemd/system/shairport-sync.service
+                set_mimalloc /usr/lib/systemd/system/shairport-sync.service
                 systemctl daemon-reload
                 systemctl enable --now nqptp shairport-sync
                 /usr/bin/shairport-cfg.sh; exit 0
@@ -70,6 +82,7 @@ for p in $player; do
             pacman -Q roonbridge >/dev/null 2>&1 || {
                 wget -P /tmp https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/roonbridge-1.8.1125-2-x86_64.pkg.tar.zst
                 pacman -U --noconfirm /tmp/roonbridge-1.8.1125-2-x86_64.pkg.tar.zst
+                set_mimalloc /usr/lib/systemd/system/roonbridge.service
                 systemctl daemon-reload
             }
             ;;
