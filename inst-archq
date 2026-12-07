@@ -498,18 +498,10 @@ case $server in
 if systemctl is-active mpd >/dev/null; then
     mpc enable ArchQ >/dev/null 2>&1
     chrt -fp 35 \$(pgrep -x mpd)
-EOF
-        if [ $cpus -ge 6 ]; then
-        cat >>/mnt/etc/rc.local <<EOF
     sleep 5
     while read PID; do 
         taskset -acp 0-\$((\$(getconf _NPROCESSORS_ONLN)-2)) \$PID
     done <<< \$(ps -eLo tid,comm,psr | grep -vE 'l-output|v-audio' | grep "\$((\$(getconf _NPROCESSORS_ONLN)-1))\$" | awk '{print \$1}')
-EOF
-        systemctl is-active pcmrecv >/dev/null || sed -i '/dop/i\\tcpu_affinity\t"'"$iso_1st"'"' /mnt/etc/mpd.conf
-        fi
-        ### end of cpus -ge 6
-        cat >>/mnt/etc/rc.local <<EOF
 fi
 
 exit 0
@@ -612,6 +604,7 @@ arch-chroot /mnt grub-mkconfig -o /boot/grub/grub.cfg
 
 ### Other setting
 echo -e "\n${c_blue_b}Setting service ...${c_gray}\n"
+[[ ! -e /mnt/etc/systemd/system/multi-user.target.wants/pcmrecv.service && -e /mnt/etc/systemd/system/default.target.wants/mpd.service ]] && sed -i '/dop/i\\tcpu_affinity\t"'"$iso_1st"'"' /mnt/etc/mpd.conf
 arch-chroot /mnt wget -P /root https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/mimalloc-3.5.3-1-x86_64.pkg.tar.zst
 arch-chroot /mnt pacman -U --noconfirm /root/mimalloc-3.5.3-1-x86_64.pkg.tar.zst
 
