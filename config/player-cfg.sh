@@ -117,14 +117,21 @@ case "$s0$p0" in
     "$s1$p1") ;;
     *)
         cmdline=$(grep -E '^[[:space:]]*GRUB_CMDLINE_LINUX=' /etc/default/grub | tail -1)
-        cmdline="${cmdline#*\"}"
-        cmdline="${cmdline%\"}"
-        cmdline=$(echo "$cmdline" | sed -E 's/(^|[[:space:]])(isolcpus|rcu_nocbs)=[^[:space:]]*/ /g;s/^[[:space:]]+//;s/[[:space:]]+$//')
+        cmdline="${cmdline#*=}"
+        cmdline=$(printf '%s\n' "$cmdline" | sed -E 's/^[[:space:]]+//; s/^"([^"]*)".*/\1/; t done; s/^'\''([^'\'']*)'\''.*/\1/; t done; s/[[:space:]]*(#.*)?$//; :done' | sed -E 's/(^|[[:space:]])(isolcpus|rcu_nocbs)=[^[:space:]]*/ /g; s/[[:space:]]+/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//')
         case "$s1:$p1" in
             on:*|*:on)
-                systemctl is-active --quiet mpd && isocpu="rcu_nocbs=${iso_1st}" || isocpu="isolcpus=${iso_1st} rcu_nocbs=${iso_1st}"
-                [ $cpus -ge 6 ] && [ "$s1" = on ] && systemctl is-active --quiet lyrionmusicserver && isocpu="isolcpus=$iso_1st,$iso_2nd rcu_nocbs=$iso_1st,$iso_2nd"
-                cmdline="${cmdline:+$cmdline }$isocpu"
+                isocpu=''
+                if [ "$cpus" -ge 2 ]; then
+                    if systemctl is-active --quiet mpd; then
+                        isocpu="rcu_nocbs=${iso_1st}"
+                    elif [ "$cpus" -ge 6 ] && [ "$s1" = on ] && systemctl is-active --quiet lyrionmusicserver; then
+                        isocpu="isolcpus=$iso_1st,$iso_2nd rcu_nocbs=$iso_1st,$iso_2nd"
+                    else
+                        isocpu="isolcpus=${iso_1st} rcu_nocbs=${iso_1st}"
+                    fi
+                fi
+                [ -n "$isocpu" ] && cmdline="${cmdline:+$cmdline }$isocpu"
                 ;;
             off:off)
                 ;;
