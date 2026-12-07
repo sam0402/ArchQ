@@ -122,7 +122,7 @@ case "$s0$p0" in
         cmdline=$(echo "$cmdline" | sed -E 's/(^|[[:space:]])(isolcpus|rcu_nocbs)=[^[:space:]]*/ /g;s/^[[:space:]]+//;s/[[:space:]]+$//')
         case "$s1:$p1" in
             on:*|*:on)
-                [ "${cpus:-0}" -ge 6 ] && { systemctl is-active --quiet mpd && isocpu="rcu_nocbs=${iso_1st}" || isocpu="isolcpus=${iso_1st} rcu_nocbs=${iso_1st}"; }
+                systemctl is-active --quiet mpd && isocpu="rcu_nocbs=${iso_1st}" || isocpu="isolcpus=${iso_1st} rcu_nocbs=${iso_1st}"
                 [ $cpus -ge 6 ] && [ "$s1" = on ] && systemctl is-active --quiet lyrionmusicserver && isocpu="isolcpus=$iso_1st,$iso_2nd rcu_nocbs=$iso_1st,$iso_2nd"
                 cmdline="${cmdline:+$cmdline }$isocpu"
                 ;;
