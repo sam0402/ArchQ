@@ -40,15 +40,9 @@ fi
 [ -z $input ] && input=1
 
 if [[ "${options[$input]}" =~ [Qq]rip ]]; then
-    cmdline=$(grep -E "^[[:space:]]*GRUB_CMDLINE_LINUX=" "$grub_def" | tail -n 1)
-    cmdline="${cmdline#*\"}"
-    cmdline="${cmdline%\"}"
-    cmdline=$(echo "$cmdline" | sed -E "s/(^|[[:space:]]+)isolcpus=$iso_1st(,$iso_2nd)?([[:space:]]+|$)/ /g; s/(^|[[:space:]]+)rcu_nocbs=$iso_1st(,$iso_2nd)?([[:space:]]+|$)/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g")
-    sed -i "s|^[[:space:]]*GRUB_CMDLINE_LINUX=.*$|GRUB_CMDLINE_LINUX=\"$cmdline\"|" "$grub_def"
-
-    cmdline_def=$(grep -E "^[[:space:]]*GRUB_CMDLINE_LINUX_DEFAULT=" "$grub_def" | tail -n 1)
-    cmdline_def="${cmdline_def#*\"}"
-    cmdline_def="${cmdline_def%\"}"
+        cmdline_def=$(grep -E "^[[:space:]]*GRUB_CMDLINE_LINUX_DEFAULT=" "$grub_def" | tail -n 1)
+        cmdline="${cmdline#*=}"
+        cmdline=$(printf '%s\n' "$cmdline" | sed -E 's/^[[:space:]]+//; s/^"([^"]*)".*/\1/; t done; s/^'\''([^'\'']*)'\''.*/\1/; t done; s/[[:space:]]*(#.*)?$//; :done' | sed -E 's/(^|[[:space:]])(isolcpus|rcu_nocbs)=[^[:space:]]*/ /g; s/[[:space:]]+/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//')
     if echo "$cmdline_def" | grep -qE "isolcpus=$iso_1st|rcu_nocbs=$iso_1st"; then
         cmdline_def=$(echo "$cmdline_def" | sed -E "s/(^|[[:space:]]+)isolcpus=$iso_1st(,$iso_2nd)?([[:space:]]+|$)/ /g; s/(^|[[:space:]]+)rcu_nocbs=$iso_1st(,$iso_2nd)?([[:space:]]+|$)/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g")
         sed -i "s|^[[:space:]]*GRUB_CMDLINE_LINUX_DEFAULT=.*$|GRUB_CMDLINE_LINUX_DEFAULT=\"$cmdline_def\"|" "$grub_def"
@@ -56,8 +50,7 @@ if [[ "${options[$input]}" =~ [Qq]rip ]]; then
 else
     if pacman -Q lyrionmusicserver >/dev/null 2>&1 || pacman -Q squeezelite >/dev/null 2>&1 ; then
         cmdline=$(grep -E "^[[:space:]]*GRUB_CMDLINE_LINUX=" "$grub_def" | tail -n 1)
-        cmdline="${cmdline#*\"}"
-        cmdline="${cmdline%\"}"
+        cmdline="${cmdline#*=}"
         if ! echo "$cmdline" | grep -q "isolcpus="; then
             cmdline="${cmdline:+$cmdline }${isocpu}"
             cmdline=$(echo "$cmdline" | sed -E "s/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g")
