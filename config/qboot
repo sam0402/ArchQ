@@ -2,9 +2,9 @@
 grub_def='/etc/default/grub'
 grub_cfg='/boot/grub/grub.cfg'
 kernel=linux-$(uname -r | awk -F - '{print $3}')
-iso_1st=$(($(getconf _NPROCESSORS_ONLN)-1))
-iso_2nd=$((iso_1st - 1))
-isocpu="isolcpus=$iso_1st rcu_nocbs=$iso_1st "
+cpus=$(getconf _NPROCESSORS_CONF)
+[ "$(cat /sys/devices/system/cpu/smt/active 2>/dev/null)" = 1 ] && cpus=$((cpus/2))
+iso_1st=$((cpus-1)); iso_2nd=$((cpus/2))
 c_red_b=$'\e[1;38;5;196m'
 c_gray=$'\e[0;37m'
 c_write=$'\e[m'
@@ -39,24 +39,36 @@ fi
 
 [ -z $input ] && input=1
 
+update_grub_cmdline() {
+    local key="$1" append="${2:-}"
+    local line val new_val escaped
+    line=$(grep -E "^[[:space:]]*${key}=" "$grub_def" | tail -n 1)
+    if [ -z "$line" ]; then
+        [ -n "$append" ] && printf '\n%s="%s"\n' "$key" "$append" >> "$grub_def"
+        return
+    fi
+    val="${line#*=}"
+    val=$(printf '%s\n' "$val" | sed -E 's/^[[:space:]]+//; s/^"([^"]*)".*/\1/; t done; s/^'\''([^'\'']*)'\''.*/\1/; t done; s/[[:space:]]*(#.*)?$//; :done')
+    new_val=$(printf '%s\n' "$val" | sed -E 's/(^|[[:space:]])(isolcpus|rcu_nocbs)=[^[:space:]]*/ /g; s/[[:space:]]+/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//')
+    [ -n "$append" ] && new_val="${new_val:+$new_val }${append}"
+    if [ "$new_val" != "$val" ]; then
+        escaped=$(printf '%s\n' "$new_val" | sed 's/[\\&|]/\\&/g')
+        sed -i "s|^[[:space:]]*${key}=.*$|${key}=\"${escaped}\"|" "$grub_def"
+    fi
+}
+
 if [[ "${options[$input]}" =~ [Qq]rip ]]; then
-        cmdline_def=$(grep -E "^[[:space:]]*GRUB_CMDLINE_LINUX_DEFAULT=" "$grub_def" | tail -n 1)
-        cmdline="${cmdline#*=}"
-        cmdline=$(printf '%s\n' "$cmdline" | sed -E 's/^[[:space:]]+//; s/^"([^"]*)".*/\1/; t done; s/^'\''([^'\'']*)'\''.*/\1/; t done; s/[[:space:]]*(#.*)?$//; :done' | sed -E 's/(^|[[:space:]])(isolcpus|rcu_nocbs)=[^[:space:]]*/ /g; s/[[:space:]]+/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//')
-    if echo "$cmdline_def" | grep -qE "isolcpus=$iso_1st|rcu_nocbs=$iso_1st"; then
-        cmdline_def=$(echo "$cmdline_def" | sed -E "s/(^|[[:space:]]+)isolcpus=$iso_1st(,$iso_2nd)?([[:space:]]+|$)/ /g; s/(^|[[:space:]]+)rcu_nocbs=$iso_1st(,$iso_2nd)?([[:space:]]+|$)/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g")
-        sed -i "s|^[[:space:]]*GRUB_CMDLINE_LINUX_DEFAULT=.*$|GRUB_CMDLINE_LINUX_DEFAULT=\"$cmdline_def\"|" "$grub_def"
-    fi
+    update_grub_cmdline GRUB_CMDLINE_LINUX
+    update_grub_cmdline GRUB_CMDLINE_LINUX_DEFAULT
 else
-    if pacman -Q lyrionmusicserver >/dev/null 2>&1 || pacman -Q squeezelite >/dev/null 2>&1 ; then
-        cmdline=$(grep -E "^[[:space:]]*GRUB_CMDLINE_LINUX=" "$grub_def" | tail -n 1)
-        cmdline="${cmdline#*=}"
-        if ! echo "$cmdline" | grep -q "isolcpus="; then
-            cmdline="${cmdline:+$cmdline }${isocpu}"
-            cmdline=$(echo "$cmdline" | sed -E "s/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g")
-            sed -i "s|^[[:space:]]*GRUB_CMDLINE_LINUX=.*$|GRUB_CMDLINE_LINUX=\"$cmdline\"|" "$grub_def"
-        fi
+    isocpu=''
+    if [ "$cpus" -ge 6 ] && systemctl is-active --quiet lyrionmusicserver && systemctl is-active --quiet squeezelite; then
+        isocpu="isolcpus=$iso_1st,$iso_2nd rcu_nocbs=$iso_1st,$iso_2nd"
+    elif { [ "$cpus" -ge 6 ] && systemctl is-active --quiet mpd; } || \
+         { [ "$cpus" -ge 2 ] && { systemctl is-active --quiet lyrionmusicserver || systemctl is-active --quiet squeezelite || systemctl is-active --quiet pcmrecv; }; }; then
+        isocpu="isolcpus=${iso_1st} rcu_nocbs=${iso_1st}"
     fi
+    [ -n "$isocpu" ] && update_grub_cmdline GRUB_CMDLINE_LINUX "$isocpu"
 fi
 
 (( boot = input -1 ))
