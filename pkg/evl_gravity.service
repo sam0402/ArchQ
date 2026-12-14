@@ -1,0 +1,13 @@
+[Unit]
+Description=Apply EVL monotonic clock gravity at boot
+DefaultDependencies=no
+After=local-fs.target sysinit.target
+Before=squeezelite.service mpd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo "0i 0k 0u" > /sys/devices/virtual/clock/monotonic/gravity'
+
+[Install]
+WantedBy=multi-user.target
