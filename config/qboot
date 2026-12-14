@@ -62,10 +62,13 @@ if [[ "${options[$input]}" =~ [Qq]rip ]]; then
     update_grub_cmdline GRUB_CMDLINE_LINUX_DEFAULT
 else
     isocpu=''
-    if [ "$cpus" -ge 6 ] && systemctl is-active --quiet lyrionmusicserver && systemctl is-active --quiet squeezelite; then
+    if systemctl is-active --quiet mpd; then
+        if [ "$cpus" -ge 6 ] || { [ "$cpus" -ge 2 ] && { systemctl is-active --quiet squeezelite || systemctl is-active --quiet pcmrecv; }; }; then
+            isocpu="rcu_nocbs=${iso_1st}"
+        fi
+    elif [ "$cpus" -ge 6 ] && systemctl is-active --quiet lyrionmusicserver && systemctl is-active --quiet squeezelite; then
         isocpu="isolcpus=$iso_1st,$iso_2nd rcu_nocbs=$iso_1st,$iso_2nd"
-    elif { [ "$cpus" -ge 6 ] && systemctl is-active --quiet mpd; } || \
-         { [ "$cpus" -ge 2 ] && { systemctl is-active --quiet lyrionmusicserver || systemctl is-active --quiet squeezelite || systemctl is-active --quiet pcmrecv; }; }; then
+    elif [ "$cpus" -ge 2 ] && { systemctl is-active --quiet lyrionmusicserver || systemctl is-active --quiet squeezelite || systemctl is-active --quiet pcmrecv; }; then
         isocpu="isolcpus=${iso_1st} rcu_nocbs=${iso_1st}"
     fi
     [ -n "$isocpu" ] && update_grub_cmdline GRUB_CMDLINE_LINUX "$isocpu"
