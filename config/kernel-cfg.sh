@@ -12,11 +12,11 @@ iso_2nd=$((iso_1st - 1))
 isocpu="isolcpus=$iso_1st rcu_nocbs=$iso_1st "
 
 # pacman -Q ramroot >/dev/null 2>&1 || ramroot='R Ramroot'
-pacman -Q xf86-video-fbdev >/dev/null 2>&1 || systemctl is-active --quiet squeezelite || systemctl is-active --quiet pcmrecv || systemctl is-active --quiet pcmrecv && alsa='T TinyALSA ' || alsa='A ALSAlib '
-grep -q Hugetlb /proc/meminfo && alsa+='H HugePages '
+pacman -Q xf86-video-fbdev >/dev/null 2>&1 || systemctl is-active --quiet squeezelite || systemctl is-active --quiet pcmrecv && menu2='T TinyALSA ' || alsa='A ALSAlib '
+grep -q Hugetlb /proc/meminfo && menu2+='H HugePages '
 
 WK=$(dialog --stdout --title "ArchQ $1" \
-            --menu "Select an action:" 7 0 0 B Boot I Install M Remove F Frequency $alsa) || exit 1; clear
+            --menu "Select an action:" 7 0 0 B Boot I Install M Remove F Frequency E 'EVL Gravity' $menu2) || exit 1; clear
 
 mkgrub(){
     if lsblk -pln -o name,partlabel | grep -q Microsoft; then
@@ -211,5 +211,46 @@ case $WK in
         mkgrub
         clear
         sysctl -w vm.nr_hugepages=$hugepages
+        ;;
+    E)
+        gravity_file='/sys/devices/virtual/clock/monotonic/gravity'
+        service_file='/usr/lib/systemd/system/evl-gravity.service'
+        [ ! -f "$service_file" ] && curl -fsSL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/evl-gravity.service >"$service_file"
+
+        echo -e "${c_blue_b}Tuning EVL clock gravity, may take a while...${c_gray}"
+        active=()
+        for s in squeezelite.service pcmrecv.service; do
+            if systemctl is-active --quiet "$s"; then active+=("$s"); systemctl stop "$s"; fi
+        done
+        latmus_out=$(latmus -t -c "$(( $(getconf _NPROCESSORS_ONLN) - 1 ))")
+        ret=$?
+        ((${#active[@]})) && systemctl start "${active[@]}"
+
+        if [ "$ret" -ne 0 ]; then
+            dialog --stdout --title "ArchQ $1" --msgbox "latmus tuning failed." 0 0
+            clear
+            exit 1
+        fi
+
+        irq=$(printf '%s\n' "$latmus_out" | grep -oE 'irq gravity\.\.\.[[:space:]]*[0-9]+[[:space:]]*ns' | grep -oE '[0-9]+' | tail -n 1)
+        kernel=$(printf '%s\n' "$latmus_out" | grep -oE 'kernel gravity\.\.\.[[:space:]]*[0-9]+[[:space:]]*ns' | grep -oE '[0-9]+' | tail -n 1)
+        user=$(printf '%s\n' "$latmus_out" | grep -oE 'user gravity\.\.\.[[:space:]]*[0-9]+[[:space:]]*ns' | grep -oE '[0-9]+' | tail -n 1)
+        if [ -z "$irq" ] || [ -z "$kernel" ] || [ -z "$user" ]; then
+            dialog --stdout --title "ArchQ $1" --msgbox "Failed to parse latmus gravity values." 0 0
+            clear
+            exit 1
+        fi
+        gravity="${irq}i ${kernel}k ${user}u"
+
+        if sed -i "/^ExecStart=/s|echo \"[^\"]*\"|echo \"${gravity}\"|" "$service_file" && \
+            systemctl daemon-reload && \
+            systemctl enable evl-gravity.service; then
+            dialog --stdout --title "ArchQ $1" --msgbox "EVL Gravity: ${gravity}\nService enabled." 0 0
+        else
+            dialog --stdout --title "ArchQ $1" --msgbox "Failed to update or enable evl-gravity.service." 0 0
+            clear
+            exit 1
+        fi
+        clear
         ;;
 esac
