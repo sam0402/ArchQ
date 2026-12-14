@@ -632,7 +632,10 @@ arch-chroot /mnt touch /etc/srvmode.conf
 sed -i '$d' /mnt/etc/rc.local
 cat >>/mnt/etc/rc.local <<EOF
 chrt -fp 45 \$(pgrep ksoftirqd/\$(ps -eLo comm,cpuid | grep -E 'l-output|v-audio' | awk '{print \$2}'))
-latmus -t -c $(($(getconf _NPROCESSORS_CONF)-1)) >/dev/null
+mpdplaying=0
+mpc status | grep -q '\[playing\]' && { mpdplaying=1; mpc pause; }
+latmus -t -c "\$((\$(getconf _NPROCESSORS_ONLN)-1 ))" >/dev/null
+(( mpdplaying )) && mpc play
 
 exit 0
 EOF
