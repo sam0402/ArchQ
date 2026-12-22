@@ -102,8 +102,6 @@ server=$(dialog --stdout --title "ArchQ" \
         myMPD "& myMPD web-based client" \
         RompR "MPD & RompR web-based client" \
         Roon "Roon Server" \
-        HQPE5 "HQPlayer Embedded 5" \
-        HQPE4 "HQPlayer Embedded 4" \
         Player "Pcmrecv|Airplay|Squeezelite|Roonbridge|HQP NAA" ) || exit 1; clear
 
 case $server in
@@ -332,7 +330,7 @@ if [ -f /etc/srvmode.conf ]; then
     active=\$(head -n 1 /etc/srvmode.conf | awk -F= '{print \$2}')
     if [ -n "\$active" ]; then
         service=\$(grep "^\${active}:" /etc/srvmode.conf | awk -F: '{print \$2}' | \\
-            sed -e 's/"hqplayer naa"/naa/gI; s/hqplayerd/hqe/gI; s/owntone/mtroom/gI; s/"//g' | tr '[:upper:]' '[:lower:]')
+            sed -e 's/"hqplayer naa"/naa/gI; s/owntone/mtroom/gI; s/"//g' | tr '[:upper:]' '[:lower:]')
         for i in \$service; do
             sw \$i >/dev/null 2>&1
             sleep 0.2
@@ -511,32 +509,6 @@ EOF
 ### Start mpd.. etc. service
         arch-chroot /mnt systemctl disable mpd.socket
         arch-chroot /mnt usermod -aG optical mpd
-        ;;
-    HQPE4|HQPE5)
-        echo -e "\n${c_blue_b}Install HQPlayer Embedded${server:4:1}...${c_gray}\n"
-        curl https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/hqplayerd-lib.tar.gz | tar zxf - -C /tmp
-        curl -O --output-dir /tmp/hqplayerd-lib/ https://archive.archlinux.org/packages/g/gtk3/gtk3-1%3A3.24.37-1-x86_64.pkg.tar.zst
-        pacman -U --noconfirm -r /mnt /tmp/hqplayerd-lib/*.pkg.tar.zst
-        hqe_deb=$(curl -sL https://www.signalyst.eu/bins/hqplayerd/jammy/ | grep "hqplayerd_${server:4:1}" | grep _amd64.deb | tail -n1 | awk -F'"' '{print $2}')
-        curl -L "https://www.signalyst.eu/bins/hqplayerd/jammy/$hqe_deb" | bsdtar xf - -C /tmp
-        mkdir -p /tmp/hqpd
-        bsdtar xf /tmp/data.tar.zst -C /tmp/hqpd
-        rm -rf /tmp/hqpd/lib
-        cp -af /tmp/hqpd/* /mnt/.
-        arch-chroot /mnt install -Dm644 "/usr/share/doc/hqplayerd/copyright" "/usr/share/licenses/hqplayer/COPYING"
-        arch-chroot /mnt rm "/usr/share/doc/hqplayerd/copyright"
-        arch-chroot /mnt mkdir -p /var/lib/hqplayer/home /etc/pki/tls/certs
-        curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/hqplayerd.service >/mnt/usr/lib/systemd/system/hqplayerd.service
-    
-        ## lib link
-        arch-chroot /mnt ln -s /usr/lib/libgupnp-1.2.so.1 /usr/lib/libgupnp-1.2.so.0
-        arch-chroot /mnt ln -s /usr/lib/libgupnp-av-1.0.so.3 /usr/lib/libgupnp-av-1.0.so.2
-        arch-chroot /mnt ln -s /usr/lib/libomp.so /usr/lib/libomp.so.5
-        arch-chroot /mnt ln -s /usr/lib/libFLAC.so.12 /usr/lib/libFLAC.so.8
-        arch-chroot /mnt ln -s /opt/hqplayerd/lib/libsgllnx64-2.29.02.so /usr/lib/libsgllnx64-2.29.02.so
-        arch-chroot /mnt ln -s /opt/hqplayerd/lib/libsglarm64-2.31.0.0.so /usr/lib/libsglarm64-2.31.0.0.so
-        arch-chroot /mnt ln -s /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt
-        arch-chroot /mnt systemctl enable hqplayerd
         ;;
 esac
 
