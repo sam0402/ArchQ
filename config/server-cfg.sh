@@ -18,7 +18,6 @@ pacman -Q php-fpm >/dev/null 2>&1 && servs+='php-fpm '
 pacman -Q avahi >/dev/null 2>&1 && servs+='avahi-daemon '
 pacman -Q pcmrecv >/dev/null 2>&1 && servs+='pcmrecv '
 [[ -f /usr/lib/systemd/system/roonserver.service ]] && servs+='roonserver '
-[[ -f /usr/lib/systemd/system/hqplayerd.service ]] && servs+='hqplayerd '
 
 remove_serv() {
     local s
@@ -43,8 +42,6 @@ server=$(dialog --stdout --title "ArchQ $1" --menu "Select music server" 7 0 0 \
         LMS "Lyrion Music Server" \
         MPD "Slim output" \
         Roon "Roon Server" \
-        HQPE5 "HQPlayer Embedded 5" \
-        HQPE4 "HQPlayer Embedded 4" \
         Player "Airplay | Squeezelite | Roonbridge | HQP NAA" ) || exit 1; clear
 yes | pacman -Scc
 
@@ -278,46 +275,6 @@ EOF
             pacman -Q squeezelite >/dev/null 2>&1 && systemctl enable --now squeezelite
         fi
         server=MPD
-        ;;
-    HQPE4|HQPE5)
-        echo -e "\n${c_blue_b}Install HQPlayer Embedded${server:4:1}...${c_gray}\n"
-        if ! pacman -Q gupnp-dlna >/dev/null 2>&1; then
-            wget -O - https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/hqplayerd-lib.tar.gz | tar zxf - -C /tmp
-            wget -P /tmp/hqplayerd-lib https://archive.archlinux.org/packages/g/gtk3/gtk3-1%3A3.24.37-1-x86_64.pkg.tar.zst
-            pacman -U --noconfirm /tmp/hqplayerd-lib/*.pkg.tar.zst
-        fi
-        ## install hqplayerd
-        systemctl disable --now hqplayerd
-        hqe_deb=$(wget -O - https://www.signalyst.eu/bins/hqplayerd/jammy/ | grep "hqplayerd_${server:4:1}" | grep _amd64.deb | tail -n1 | awk -F'"' '{print $2}')
-        wget -O - "https://www.signalyst.eu/bins/hqplayerd/jammy/$hqe_deb" | bsdtar xf - -C /tmp
-        mkdir -p /tmp/hqpd
-        bsdtar xf /tmp/data.tar.zst -C /tmp/hqpd
-        rm -rf /tmp/hqpd/lib
-        cp -af /tmp/hqpd/* /.
-        install -Dm644 "/usr/share/doc/hqplayerd/copyright" "/usr/share/licenses/hqplayer/COPYING"
-        rm "/usr/share/doc/hqplayerd/copyright"
-        mkdir -p /var/lib/hqplayer/home
-        chown -R root:root /var/lib/hqplayer
-        chown -R root:root /etc/hqplayer
-        curl -sL https://raw.githubusercontent.com/sam0402/ArchQ/main/pkg/hqplayerd.service >/usr/lib/systemd/system/hqplayerd.service
-
-        ## lib link
-        cd /usr/lib
-        [ ! -f "libgupnp-1.2.so.0" ] && ln -s libgupnp-1.2.so.1 libgupnp-1.2.so.0
-        [ ! -f "libgupnp-av-1.0.so.2" ] && ln -s libgupnp-av-1.0.so.3 libgupnp-av-1.0.so.2
-        [ ! -f "libomp.so.5" ] && ln -s libomp.so libomp.so.5
-        [ ! -f "libFLAC.so.8" ] && ln -s libFLAC.so.12 libFLAC.so.8
-        [ ! -f "libsgllnx64-2.29.02.so" ] && [ -f "/opt/hqplayerd/lib/libsgllnx64-2.29.02.so" ] && ln -s /opt/hqplayerd/lib/libsgllnx64-2.29.02.so libsgllnx64-2.29.02.so
-        [ ! -f "libsglarm64-2.31.0.0.so" ] && [ -f "/opt/hqplayerd/lib/libsglarm64-2.31.0.0.so" ] && ln -s /opt/hqplayerd/lib/libsglarm64-2.31.0.0.so libsglarm64-2.31.0.0.so
-        if [ ! -f "/etc/pki/tls/certs/ca-bundle.crt" ]; then
-            mkdir -p /etc/pki/tls/certs
-            ln -s /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt
-        fi
-
-        remove_serv hqplayerd
-        systemctl daemon-reload
-        [[ -n $servs ]] && systemctl disable --now $servs
-        systemctl enable --now hqplayerd
         ;;
 esac
 if [ -n "$MPD" ]; then
