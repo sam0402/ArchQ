@@ -43,7 +43,6 @@ Supported Hardware: (Include Macbook or Mac mini Intel version)
 Stand-alone: Install
    1. LMS + Squeezelite
    2. MPD (CD play, Multiroom, Httpd Stream)
-   3. HQPlayer Embedded 4 & 5
 
 Client-server:
    1. LMS / MPD -> Squeezelite
